@@ -13,10 +13,22 @@ on:
 
 jobs:
   # ==========================================
-  # FASE 1: BUILD JOBS (Parallel)
+  # FASE 1: BUILD & DOCS JOBS (Parallel)
   # ==========================================
+  lint-docs:
+    name: 1a. Docs - Grammar & Style Check (Vale)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Vale Linter on Markdown Docs
+        uses: errata-ai/vale-action@v2
+        with:
+          files: '["README.md", "docs"]'
+          fail_on_error: false
+
   build-backend:
-    name: 1a. Build - Backend (Java Spring Boot)
+    name: 1b. Build - Backend (Java Spring Boot)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -45,7 +57,7 @@ jobs:
           path: FleetHub_Backend/build/classes/java/main/
 
   build-frontend:
-    name: 1b. Build - Frontend (React Vite)
+    name: 1c. Build - Frontend (React Vite)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -59,7 +71,7 @@ jobs:
       - name: Install & Build Production Bundle
         working-directory: ./FleetHub_Frontend
         env:
-          VITE_API_BASE_URL: ${{ github.ref_name == 'main' && 'http://10.69.0.48:8080/api' || 'http://10.69.0.48:8081/api' }} # && = THEN operator
+          VITE_API_BASE_URL: ${{ github.ref_name == 'main' && 'http://10.69.0.48:8080/api' || 'http://10.69.0.48:8081/api' }}
         run: |
           npm ci
           npm run build
@@ -73,7 +85,7 @@ jobs:
   # FASE 2: TEST JOBS (Parallel)
   # ==========================================
   test-backend:
-    name: 2a. Test - Backend (JUnit & JaCoCo)
+    name: 2a. Test - Backend (JUnit, ArchUnit, JaCoCo & PIT)
     needs: build-backend
     runs-on: ubuntu-latest
     steps:
@@ -85,11 +97,15 @@ jobs:
           java-version: '21'
           cache: 'gradle'
 
-      - name: Run Backend Unit Tests & Coverage
+      - name: Run Backend Tests, ArchUnit & JaCoCo Coverage
         working-directory: ./FleetHub_Backend
         run: |
           chmod +x gradlew
           ./gradlew test jacocoTestReport jacocoTestCoverageVerification --no-daemon
+
+      - name: Run Mutation Tests (PIT)
+        working-directory: ./FleetHub_Backend
+        run: ./gradlew pitest --no-daemon
 
       - if: always()
         uses: actions/upload-artifact@v4
@@ -102,6 +118,12 @@ jobs:
         with:
           name: jacoco-coverage-report
           path: FleetHub_Backend/build/reports/jacoco/test/
+
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pitest-mutation-report
+          path: FleetHub_Backend/build/reports/pitest/
 
   test-frontend:
     name: 2b. Test - Frontend (ESLint & Vitest)

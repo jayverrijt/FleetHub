@@ -4,7 +4,7 @@ import nl.fleethub.backend.dto.AuthResponse;
 import nl.fleethub.backend.dto.LoginRequest;
 import nl.fleethub.backend.model.Role;
 import nl.fleethub.backend.model.User;
-import nl.fleethub.backend.repository.jpa.SpringDataUserRepository;
+import nl.fleethub.backend.repository.interfaces.UserRepository;
 import nl.fleethub.backend.security.JwtTokenProvider;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -23,7 +23,7 @@ import static org.mockito.Mockito.*;
 class AuthServiceTest {
 
     @Mock
-    private SpringDataUserRepository userRepository;
+    private UserRepository userRepository;
 
     @Mock
     private PasswordEncoder passwordEncoder;
@@ -42,14 +42,14 @@ class AuthServiceTest {
 
         when(userRepository.findByEmail("driver1@fleethub.nl")).thenReturn(Optional.of(user));
         when(passwordEncoder.matches("password123", "hashedPassword")).thenReturn(true);
-        when(jwtTokenProvider.generateToken(user)).thenReturn("sample-jwt");
+        when(jwtTokenProvider.generateToken(user)).thenReturn("valid-jwt-token");
 
         AuthResponse response = authService.authenticate(request);
 
         assertNotNull(response);
-        assertEquals("sample-jwt", response.getToken());
-        assertEquals("John Doe", response.getFullName());
+        assertEquals("valid-jwt-token", response.getToken());
         assertEquals(Role.ROLE_COURIER, response.getRole());
+        assertEquals("John Doe", response.getFullName());
     }
 
     @Test
@@ -61,7 +61,7 @@ class AuthServiceTest {
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> authService.authenticate(request));
 
-        assertEquals("Ongeldige inloggegevens", ex.getMessage());
+        assertEquals("Invalid credentials", ex.getMessage());
         verify(passwordEncoder, never()).matches(anyString(), anyString());
     }
 
@@ -77,7 +77,7 @@ class AuthServiceTest {
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> authService.authenticate(request));
 
-        assertEquals("Ongeldige inloggegevens", ex.getMessage());
+        assertEquals("Invalid credentials", ex.getMessage());
         verify(jwtTokenProvider, never()).generateToken(any());
     }
 }

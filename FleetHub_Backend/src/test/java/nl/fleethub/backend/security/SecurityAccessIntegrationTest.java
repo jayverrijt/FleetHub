@@ -6,8 +6,9 @@ import nl.fleethub.backend.controller.TrackingController;
 import nl.fleethub.backend.controller.VehicleController;
 import nl.fleethub.backend.dto.CustomerTrackingResponse;
 import nl.fleethub.backend.model.StopStatus;
-import nl.fleethub.backend.repository.jpa.SpringDataRouteRepository;
-import nl.fleethub.backend.repository.jpa.SpringDataUserRepository;
+import nl.fleethub.backend.repository.interfaces.RouteRepository;
+import nl.fleethub.backend.repository.interfaces.UserRepository;
+import nl.fleethub.backend.service.RouteService;
 import nl.fleethub.backend.service.StopService;
 import nl.fleethub.backend.service.VehicleService;
 import org.junit.jupiter.api.DisplayName;
@@ -30,17 +31,20 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest({TrackingController.class, StopController.class, RouteController.class, VehicleController.class})
 @Import({SecurityConfig.class, JwtTokenProvider.class})
-@TestPropertySource(properties = "app.cors.allowed-origins=https://frontend.fleethub.test")
+@TestPropertySource(properties = "app.cors.allowed-origins=http://localhost:5173")
 class SecurityAccessIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
 
     @MockBean
-    private SpringDataUserRepository userRepository;
+    private UserRepository userRepository;
 
     @MockBean
-    private SpringDataRouteRepository routeRepository;
+    private RouteRepository routeRepository;
+
+    @MockBean
+    private RouteService routeService;
 
     @MockBean
     private StopService stopService;

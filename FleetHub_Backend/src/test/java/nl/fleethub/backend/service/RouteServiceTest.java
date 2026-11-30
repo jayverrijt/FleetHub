@@ -1,8 +1,7 @@
 package nl.fleethub.backend.service;
 
-import nl.fleethub.backend.model.DeliveryStop;
-import nl.fleethub.backend.model.StopStatus;
-import nl.fleethub.backend.repository.interfaces.StopRepository;
+import nl.fleethub.backend.model.Route;
+import nl.fleethub.backend.repository.interfaces.RouteRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -11,6 +10,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -19,42 +19,39 @@ import static org.mockito.Mockito.*;
 class RouteServiceTest {
 
     @Mock
-    private StopRepository stopRepository;
+    private RouteRepository routeRepository;
 
     @InjectMocks
-    private StopService stopService;
+    private RouteService routeService;
 
     @Test
-    @DisplayName("UT-R01: Haal geordende stops op voor een specifiek route-ID")
-    void getStopsForRoute_Success() {
-        DeliveryStop stop1 = new DeliveryStop(1L, 104L, 1L, "ORD-1001", "Klant 1", 1, "Straat 1", "Eindhoven", 51.44, 5.46, StopStatus.PENDING, null, null);
-        DeliveryStop stop2 = new DeliveryStop(2L, 104L, 1L, "ORD-1002", "Klant 2", 2, "Straat 2", "Helmond", 51.48, 5.65, StopStatus.PENDING, null, null);
+    @DisplayName("UT-ROUTE-01: getRoutes filtert op alle combinaties van driverId en status")
+    void getRoutes_AllFilterCombinations() {
+        Route r1 = new Route(104L, "Route 104", 1L, 1L, "IN_PROGRESS");
+        when(routeRepository.findByDriverIdAndStatus(1L, "IN_PROGRESS")).thenReturn(List.of(r1));
+        when(routeRepository.findByDriverId(1L)).thenReturn(List.of(r1));
+        when(routeRepository.findByStatus("IN_PROGRESS")).thenReturn(List.of(r1));
+        when(routeRepository.findAll()).thenReturn(List.of(r1));
 
-        when(stopRepository.findByRouteId(104L)).thenReturn(List.of(stop1, stop2));
+        assertEquals(List.of(r1), routeService.getRoutes(1L, "IN_PROGRESS"));
+        assertEquals(List.of(r1), routeService.getRoutes(1L, null));
+        assertEquals(List.of(r1), routeService.getRoutes(null, "IN_PROGRESS"));
+        assertEquals(List.of(r1), routeService.getRoutes(null, null));
 
-        List<DeliveryStop> result = stopService.getStopsForRoute(104L);
-
-        assertNotNull(result);
-        assertEquals(2, result.size());
-        assertEquals("ORD-1001", result.getFirst().getOrderNumber());
-        verify(stopRepository, times(1)).findByRouteId(104L);
+        verify(routeRepository).findByDriverIdAndStatus(1L, "IN_PROGRESS");
+        verify(routeRepository).findByDriverId(1L);
+        verify(routeRepository).findByStatus("IN_PROGRESS");
+        verify(routeRepository).findAll();
     }
 
     @Test
-    @DisplayName("UT-R02: Foutmelding bij ongeldig route-ID (null of negatief getal)")
-    void getStopsForRoute_ThrowsException_WhenRouteIdInvalid() {
-        IllegalArgumentException exNull = assertThrows(
-                IllegalArgumentException.class,
-                () -> stopService.getStopsForRoute(null)
-        );
-        assertEquals("Route id must be a positive number", exNull.getMessage());
+    @DisplayName("UT-ROUTE-02: getRouteById retourneert route of gooit IllegalArgumentException")
+    void getRouteById_FoundAndNotFound() {
+        Route r1 = new Route(104L, "Route 104", 1L, 1L, "IN_PROGRESS");
+        when(routeRepository.findById(104L)).thenReturn(Optional.of(r1));
+        when(routeRepository.findById(999L)).thenReturn(Optional.empty());
 
-        IllegalArgumentException exNegative = assertThrows(
-                IllegalArgumentException.class,
-                () -> stopService.getStopsForRoute(-10L)
-        );
-        assertEquals("Route id must be a positive number", exNegative.getMessage());
-
-        verify(stopRepository, never()).findByRouteId(anyLong());
+        assertEquals(104L, routeService.getRouteById(104L).getId());
+        assertThrows(IllegalArgumentException.class, () -> routeService.getRouteById(999L));
     }
 }

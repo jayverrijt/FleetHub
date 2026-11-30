@@ -1,6 +1,6 @@
 package nl.fleethub.backend.controller;
 
-import nl.fleethub.backend.repository.jpa.SpringDataUserRepository;
+import nl.fleethub.backend.service.DriverProfileService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -9,7 +9,6 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -21,15 +20,15 @@ import java.util.UUID;
 @RequestMapping("/api/driver")
 public class DriverProfileController {
 
-    private final SpringDataUserRepository userRepository;
+    private final DriverProfileService driverProfileService;
     private final String backendBaseUrl;
     private final Path storageDirectory = Paths.get("uploads/avatars");
 
     @Autowired
     public DriverProfileController(
-            SpringDataUserRepository userRepository,
+            DriverProfileService driverProfileService,
             @Value("${app.backend-base-url:}") String backendBaseUrl) {
-        this.userRepository = userRepository;
+        this.driverProfileService = driverProfileService;
         this.backendBaseUrl = backendBaseUrl;
         try {
             Files.createDirectories(this.storageDirectory);
@@ -62,22 +61,14 @@ public class DriverProfileController {
             String newFilename = "driver_" + driverId + "_" + UUID.randomUUID().toString().substring(0, 8) + extension;
             Path targetPath = this.storageDirectory.resolve(newFilename);
 
-            try (InputStream inputStream = file.getInputStream()) {
-                Files.copy(inputStream, targetPath, StandardCopyOption.REPLACE_EXISTING);
-            }
+            Files.copy(file.getInputStream(), targetPath, StandardCopyOption.REPLACE_EXISTING);
 
-            String baseUrl = "";
-            if (backendBaseUrl != null && !backendBaseUrl.isBlank()) {
-                baseUrl = backendBaseUrl.endsWith("/")
-                        ? backendBaseUrl.substring(0, backendBaseUrl.length() - 1)
-                        : backendBaseUrl;
-            }
+            String baseUrl = (backendBaseUrl != null && !backendBaseUrl.isBlank())
+                    ? backendBaseUrl.replaceAll("/+$", "")
+                    : "";
             String avatarUrl = baseUrl + "/uploads/avatars/" + newFilename;
 
-            userRepository.findById(driverId).ifPresent(user -> {
-                user.setAvatarUrl(avatarUrl);
-                userRepository.save(user);
-            });
+            driverProfileService.updateProfilePicture(driverId, avatarUrl);
 
             return ResponseEntity.ok(Map.of(
                     "avatarUrl", avatarUrl,

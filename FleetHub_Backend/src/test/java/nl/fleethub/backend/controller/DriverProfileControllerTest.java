@@ -1,7 +1,7 @@
 package nl.fleethub.backend.controller;
 
 import nl.fleethub.backend.model.User;
-import nl.fleethub.backend.repository.jpa.SpringDataUserRepository;
+import nl.fleethub.backend.service.DriverProfileService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -13,25 +13,24 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockMultipartFile;
 
 import java.util.Map;
-import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class DriverProfileControllerTest {
 
     @Mock
-    private SpringDataUserRepository userRepository;
+    private DriverProfileService driverProfileService;
 
     private DriverProfileController controller;
     private User sampleUser;
 
     @BeforeEach
     void setUp() {
-        controller = new DriverProfileController(userRepository, "https://api.fleethub.test");
+        controller = new DriverProfileController(driverProfileService, "https://api.fleethub.test");
 
         sampleUser = new User();
         sampleUser.setId(1L);
@@ -40,17 +39,16 @@ class DriverProfileControllerTest {
     }
 
     @Test
-    @DisplayName("UT-AVATAR-01: Upload geldige profielfoto combineert base URL en slaat avatar op")
+    @DisplayName("UT-AVATAR-01: Upload geldige profielfoto combineert base URL en delegeert naar service")
     void uploadProfilePicture_Success() {
         MockMultipartFile file = new MockMultipartFile(
                 "file",
                 "avatar.png",
                 "image/png",
-                "dummy image content bytes".getBytes()
+                "dummy image bytes".getBytes()
         );
 
-        when(userRepository.findById(1L)).thenReturn(Optional.of(sampleUser));
-        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(driverProfileService.updateProfilePicture(eq(1L), anyString())).thenReturn(sampleUser);
 
         ResponseEntity<?> response = controller.uploadProfilePicture(file, 1L);
 
@@ -63,14 +61,11 @@ class DriverProfileControllerTest {
 
         assertTrue(avatarUrl.startsWith("https://api.fleethub.test/uploads/avatars/driver_1_"));
         assertEquals("Profielfoto succesvol bijgewerkt", body.get("message"));
-
-        verify(userRepository, times(1)).findById(1L);
-        verify(userRepository, times(1)).save(sampleUser);
-        assertEquals(avatarUrl, sampleUser.getAvatarUrl());
+        verify(driverProfileService, times(1)).updateProfilePicture(1L, avatarUrl);
     }
 
     @Test
-    @DisplayName("UT-AVATAR-02: Leeg bestand retourneert HTTP 400 Bad Request")
+    @DisplayName("UT-AVATAR-02: Leeg bestand geeft HTTP 400 Bad Request")
     void uploadProfilePicture_EmptyFile_Returns400() {
         MockMultipartFile emptyFile = new MockMultipartFile(
                 "file",
@@ -82,17 +77,16 @@ class DriverProfileControllerTest {
         ResponseEntity<?> response = controller.uploadProfilePicture(emptyFile, 1L);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
-        verify(userRepository, never()).findById(anyLong());
-        verify(userRepository, never()).save(any(User.class));
+        verify(driverProfileService, never()).updateProfilePicture(anyLong(), anyString());
     }
 
     @Test
-    @DisplayName("UT-AVATAR-03: Null bestand retourneert HTTP 400 Bad Request")
+    @DisplayName("UT-AVATAR-03: Null bestand geeft HTTP 400 Bad Request")
     void uploadProfilePicture_NullFile_Returns400() {
         ResponseEntity<?> response = controller.uploadProfilePicture(null, 1L);
 
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
-        verify(userRepository, never()).save(any(User.class));
+        verify(driverProfileService, never()).updateProfilePicture(anyLong(), anyString());
     }
 
     @Test
@@ -100,31 +94,30 @@ class DriverProfileControllerTest {
     void uploadProfilePicture_InvalidContentType_Returns415() {
         MockMultipartFile invalidFile = new MockMultipartFile(
                 "file",
-                "manual.pdf",
+                "document.pdf",
                 "application/pdf",
-                "%PDF-1.4 dummy pdf bytes".getBytes()
+                "%PDF-1.4 dummy content".getBytes()
         );
 
         ResponseEntity<?> response = controller.uploadProfilePicture(invalidFile, 1L);
 
         assertEquals(HttpStatus.UNSUPPORTED_MEDIA_TYPE, response.getStatusCode());
-        verify(userRepository, never()).save(any(User.class));
+        verify(driverProfileService, never()).updateProfilePicture(anyLong(), anyString());
     }
 
     @Test
-    @DisplayName("UT-AVATAR-05: Fallback naar relatief pad wanneer base URL leeg of niet geconfigureerd is")
+    @DisplayName("UT-AVATAR-05: Fallback naar relatief pad wanneer base URL leeg is")
     void uploadProfilePicture_EmptyBaseUrl_GeneratesRelativeUrl() {
-        DriverProfileController controllerWithoutBaseUrl = new DriverProfileController(userRepository, "");
+        DriverProfileController controllerWithoutBaseUrl = new DriverProfileController(driverProfileService, "");
 
         MockMultipartFile file = new MockMultipartFile(
                 "file",
-                "profile.webp",
-                "image/webp",
-                "dummy webp bytes".getBytes()
+                "photo.jpg",
+                "image/jpeg",
+                "bytes".getBytes()
         );
 
-        when(userRepository.findById(2L)).thenReturn(Optional.of(sampleUser));
-        when(userRepository.save(any(User.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(driverProfileService.updateProfilePicture(eq(2L), anyString())).thenReturn(sampleUser);
 
         ResponseEntity<?> response = controllerWithoutBaseUrl.uploadProfilePicture(file, 2L);
 
@@ -133,5 +126,6 @@ class DriverProfileControllerTest {
         String avatarUrl = (String) body.get("avatarUrl");
 
         assertTrue(avatarUrl.startsWith("/uploads/avatars/driver_2_"));
+        verify(driverProfileService, times(1)).updateProfilePicture(2L, avatarUrl);
     }
 }
