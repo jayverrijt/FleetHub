@@ -184,7 +184,7 @@ jobs:
           path: FleetHub_Frontend/coverage
       - name: Connect OpenVPN & Verify SonarQube
         run: |
-          sudo apt-get install -y openvpn curl
+          for attempt in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y --fix-missing openvpn curl && break; sleep 5; done
           echo "${{ secrets.OPENVPN_USER }}" > vpn-auth.txt
           echo "${{ secrets.OPENVPN_PASSWORD }}" >> vpn-auth.txt
           echo "${{ secrets.OPENVPN_CONFIG }}" > client.ovpn
@@ -316,7 +316,7 @@ jobs:
 
       # Verbind via OpenVPN en rol uit op de VPS
       - run: |
-          sudo apt-get install -y openvpn
+          for attempt in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y --fix-missing openvpn && break; sleep 5; done
           echo "${{ secrets.OPENVPN_USER }}" > vpn-auth.txt
           echo "${{ secrets.OPENVPN_PASSWORD }}" >> vpn-auth.txt
           echo "${{ secrets.OPENVPN_CONFIG }}" > client.ovpn
