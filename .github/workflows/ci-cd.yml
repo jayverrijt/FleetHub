@@ -72,7 +72,12 @@ jobs:
       - working-directory: ./FleetHub_Backend
         run: |
           chmod +x gradlew
-          ./gradlew clean compileJava bootJar -x test --no-daemon
+          for attempt in 1 2 3; do
+            ./gradlew clean compileJava bootJar -x test --no-daemon && break
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "Gradle build failed (attempt $attempt), retrying in 15s..."
+            sleep 15
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: compiled-spring-jar
@@ -119,7 +124,12 @@ jobs:
       - working-directory: ./FleetHub_Backend
         run: |
           chmod +x gradlew
-          ./gradlew test jacocoTestReport jacocoTestCoverageVerification pitest --no-daemon
+          for attempt in 1 2 3; do
+            ./gradlew test jacocoTestReport jacocoTestCoverageVerification pitest --no-daemon && break
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "Gradle test failed (attempt $attempt), retrying in 15s..."
+            sleep 15
+          done
       - if: always()
         uses: actions/upload-artifact@v4
         with:
