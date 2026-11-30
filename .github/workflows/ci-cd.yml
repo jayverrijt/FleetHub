@@ -48,7 +48,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: aquasecurity/trivy-action@0.28.0
+      - uses: aquasecurity/trivy-action@v0.30.0
         with:
           scan-type: 'fs'
           scan-ref: './FleetHub_Backend'
@@ -283,14 +283,14 @@ jobs:
       - run: |
           docker build -t ghcr.io/jayverrijt/fleethub-backend:${{ steps.target.outputs.TAG }} -f ./FleetHub_Backend/Dockerfile ./FleetHub_Backend
           docker build -t ghcr.io/jayverrijt/fleethub-frontend:${{ steps.target.outputs.TAG }} -f ./FleetHub_Frontend/Dockerfile ./FleetHub_Frontend
-      - uses: aquasecurity/trivy-action@0.28.0
+      - uses: aquasecurity/trivy-action@v0.30.0
         with:
           image-ref: 'ghcr.io/jayverrijt/fleethub-backend:${{ steps.target.outputs.TAG }}'
           format: 'table'
           exit-code: '1'
           ignore-unfixed: true
           severity: 'CRITICAL'
-      - uses: aquasecurity/trivy-action@0.28.0
+      - uses: aquasecurity/trivy-action@v0.30.0
         with:
           image-ref: 'ghcr.io/jayverrijt/fleethub-frontend:${{ steps.target.outputs.TAG }}'
           format: 'table'
