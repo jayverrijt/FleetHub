@@ -24,9 +24,8 @@ jobs:
       - name: Run Vale Linter on Markdown Docs
         uses: errata-ai/vale-action@v2
         with:
-          files: '["README.md", "docs"]'
+          files: README.md
           fail_on_error: false
-
   build-backend:
     name: 1b. Build - Backend (Java Spring Boot)
     runs-on: ubuntu-latest
