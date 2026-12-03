@@ -1,12 +1,12 @@
-import { defineConfig } from "cypress";
+import { defineConfig } from 'cypress';
 
 export default defineConfig({
-    e2e: {
-        baseUrl: process.env.CYPRESS_BASE_URL || "http://localhost:3000",
-        chromeWebSecurity: false,
-        supportFile: false,
-        setupNodeEvents(on, config) {
-            // event listeners
-        },
+  e2e: {
+    baseUrl: 'http://localhost:5173',
+    viewportWidth: 1280,
+    viewportHeight: 720,
+    video: false,
+    setupNodeEvents() {
     },
+  },
 });
