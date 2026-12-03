@@ -114,7 +114,16 @@ services:
       - sonarqube_logs:/opt/sonarqube/logs
     networks:
       - fleethub-net
-
+  # ==========================================
+  # Cloudflare Tunnel
+  # ==========================================
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: fleethub-tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    networks:
+      - fleethub-net
 volumes:
   mysql_test_data:
   mysql_prod_data:

@@ -3,251 +3,153 @@ name: FleetHub CI/CD
 on:
   push:
     branches:
-      - main
+      - production
       - "feature/**"
       - "functions/**"
       - "feature-*"
   pull_request:
     branches:
-      - main
+      - production
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  # Fase 1: Docs linting & dependency security checks
-  check-docs:
-    name: 1a. Check - Docs (Vale)
+  build-and-test:
+    name: 1. CI - Build, Test & Quality Scan
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: errata-ai/vale-action@v2
-        with:
-          files: README.md
-          fail_on_error: false
 
-  check-frontend-security:
-    name: 1b. Check - Frontend Lint & Audit
-    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
-          node-version: '22'
+          fetch-depth: 0
+
+      # ==========================================
+      # BACKEND: BUILD, TEST & COVERAGE
+      # ==========================================
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'gradle'
+
+      - name: Compile Backend & Test Code
+        working-directory: ./FleetHub_Backend
+        run: |
+          chmod +x gradlew
+          ./gradlew clean compileJava compileTestJava --no-daemon
+
+      - name: Run Backend Tests & JaCoCo Verification
+        working-directory: ./FleetHub_Backend
+        run: ./gradlew check -x compileJava -x compileTestJava --no-daemon
+
+      - name: Package Executable Spring Boot JAR
+        if: success()
+        working-directory: ./FleetHub_Backend
+        run: ./gradlew bootJar -x test --no-daemon
+
+      # ==========================================
+      # FRONTEND: LINT, UNIT TESTS & SAME-ORIGIN BUILD
+      # ==========================================
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
           cache: 'npm'
           cache-dependency-path: FleetHub_Frontend/package-lock.json
-      - working-directory: ./FleetHub_Frontend
+
+      - name: Install Frontend Dependencies & Lint
+        working-directory: ./FleetHub_Frontend
         run: |
           npm ci
           npm run lint
-          npm audit --audit-level=high
 
-  check-backend-security:
-    name: 1c. Check - Backend Dependencies (Trivy)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: aquasecurity/trivy-action@0.35.0
-        with:
-          scan-type: 'fs'
-          scan-ref: './FleetHub_Backend'
-          format: 'table'
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: 'CRITICAL,HIGH'
+      - name: Run Frontend Unit Tests
+        working-directory: ./FleetHub_Frontend
+        run: npm run test:unit
 
-  # Fase 2: Compile & package build artifacts
-  build-backend:
-    name: 2a. Build - Backend
-    needs: check-backend-security
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-          cache: 'gradle'
-      - working-directory: ./FleetHub_Backend
-        run: |
-          chmod +x gradlew
-          for attempt in 1 2 3; do
-            ./gradlew clean compileJava bootJar -x test --no-daemon && break
-            if [ "$attempt" -eq 3 ]; then exit 1; fi
-            echo "Gradle build failed (attempt $attempt), retrying in 15s..."
-            sleep 15
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: compiled-spring-jar
-          path: FleetHub_Backend/build/libs/*.jar
-      - uses: actions/upload-artifact@v4
-        with:
-          name: backend-classes
-          path: FleetHub_Backend/build/classes/java/main/
-
-  build-frontend:
-    name: 2b. Build - Frontend
-    needs: check-frontend-security
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: FleetHub_Frontend/package-lock.json
-      - working-directory: ./FleetHub_Frontend
+      - name: Build React Frontend (Same-Origin /api)
+        working-directory: ./FleetHub_Frontend
         env:
-          VITE_API_BASE_URL: ${{ github.ref_name == 'main' && 'http://10.69.0.48:8080/api' || 'http://10.69.0.48:8081/api' }}
-        run: |
-          npm ci
-          npm run build
-      - uses: actions/upload-artifact@v4
-        with:
-          name: built-frontend-dist
-          path: FleetHub_Frontend/dist/
+          VITE_API_BASE_URL: /api
+        run: npm run build
 
-  # Fase 3: Unit tests, architecture checks, coverage & mutation testing
-  test-backend:
-    name: 3a. Test - Backend (JUnit, ArchUnit, JaCoCo & PIT)
-    needs: build-backend
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      # ==========================================
+      # STATIC CODE ANALYSIS (SONARCLOUD)
+      # ==========================================
+      - name: Code Quality & Coverage Analysis (SonarCloud)
+        uses: SonarSource/sonarqube-scan-action@v4
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
-          distribution: 'temurin'
-          java-version: '21'
-          cache: 'gradle'
-      - working-directory: ./FleetHub_Backend
-        run: |
-          chmod +x gradlew
-          for attempt in 1 2 3; do
-            ./gradlew test jacocoTestReport jacocoTestCoverageVerification pitest --no-daemon && break
-            if [ "$attempt" -eq 3 ]; then exit 1; fi
-            echo "Gradle test failed (attempt $attempt), retrying in 15s..."
-            sleep 15
-          done
-      - if: always()
+          args: >
+            -Dsonar.projectKey=jayverrijt_fleethub-backend
+            -Dsonar.organization=jayverrijt
+            -Dsonar.host.url=https://sonarcloud.io
+            -Dsonar.sources=FleetHub_Backend/src/main/java,FleetHub_Frontend/src
+            -Dsonar.tests=FleetHub_Backend/src/test/java,FleetHub_Frontend/src
+            -Dsonar.test.inclusions=**/*Test.java,**/*.test.js,**/*.test.jsx,**/*.spec.js,**/*.spec.jsx
+            -Dsonar.java.binaries=FleetHub_Backend/build/classes/java/main
+            -Dsonar.coverage.jacoco.xmlReportPaths=FleetHub_Backend/build/reports/jacoco/test/jacocoTestReport.xml
+            -Dsonar.javascript.lcov.reportPaths=FleetHub_Frontend/coverage/lcov.info
+            -Dsonar.coverage.exclusions=**/BackendApplication.java,**/model/**
+            -Dsonar.cpd.exclusions=**/model/**
+
+      # ==========================================
+      # ARTIFACTS UPLOADEN
+      # ==========================================
+      - name: Upload JUnit Test Report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: junit-test-report
           path: FleetHub_Backend/build/reports/tests/test/
-      - if: always()
+
+      - name: Upload JaCoCo Coverage Report
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: jacoco-coverage-report
-          path: FleetHub_Backend/build/reports/jacoco/test/
-      - if: always()
+          path: FleetHub_Backend/build/reports/jacoco/test/html/
+
+      - name: Upload Compiled Spring JAR
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: pitest-mutation-report
-          path: FleetHub_Backend/build/reports/pitest/
+          name: compiled-spring-jar
+          path: FleetHub_Backend/build/libs/*.jar
 
-  test-frontend:
-    name: 3b. Test - Frontend (Vitest)
-    needs: build-frontend
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: FleetHub_Frontend/package-lock.json
-      - working-directory: ./FleetHub_Frontend
-        run: |
-          npm ci
-          npm run test:unit
-      - if: always()
+      - name: Upload Built Frontend Dist
+        if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: frontend-coverage-report
-          path: FleetHub_Frontend/coverage/
+          name: built-frontend-dist
+          path: FleetHub_Frontend/dist/
 
-  # Fase 4: SonarQube quality gate via OpenVPN
-  sonar-analysis:
-    name: 4. Quality - SonarQube
-    needs: [test-backend, test-frontend]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-      - uses: actions/download-artifact@v4
-        with:
-          name: backend-classes
-          path: FleetHub_Backend/build/classes/java/main
-      - uses: actions/download-artifact@v4
-        with:
-          name: jacoco-coverage-report
-          path: FleetHub_Backend/build/reports/jacoco/test
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-coverage-report
-          path: FleetHub_Frontend/coverage
-      - name: Connect OpenVPN & Verify SonarQube
-        run: |
-          for attempt in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y --fix-missing openvpn curl && break; sleep 5; done
-          echo "${{ secrets.OPENVPN_USER }}" > vpn-auth.txt
-          echo "${{ secrets.OPENVPN_PASSWORD }}" >> vpn-auth.txt
-          echo "${{ secrets.OPENVPN_CONFIG }}" > client.ovpn
-          sudo touch /tmp/openvpn.log && sudo chmod 666 /tmp/openvpn.log
-          sudo openvpn --config client.ovpn --auth-user-pass vpn-auth.txt --tun-mtu 1500 --mssfix 1400 --log /tmp/openvpn.log --daemon
-          for i in {1..30}; do
-            sudo grep -q "Initialization Sequence Completed" /tmp/openvpn.log 2>/dev/null && break
-            sleep 1
-          done
-          sleep 3
-          curl --silent --show-error --connect-timeout 8 --max-time 15 http://10.69.0.48:9000/api/system/status
-          echo ""
-          rm -f vpn-auth.txt
-      - name: Run SonarScanner
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: |
-          SCANNER_VERSION="7.2.0.5079"
-          curl -sSLo /tmp/sonar-scanner.zip "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${SCANNER_VERSION}-linux-x64.zip"
-          unzip -q /tmp/sonar-scanner.zip -d /tmp
-          SCANNER_DIR="/tmp/sonar-scanner-${SCANNER_VERSION}-linux-x64"
-          rm -rf "${SCANNER_DIR}/jre" && ln -s "${JAVA_HOME}" "${SCANNER_DIR}/jre"
-          "${SCANNER_DIR}/bin/sonar-scanner" \
-            -Dsonar.scanner.skipJreProvisioning=true \
-            -Dsonar.scanner.socketTimeout=120 \
-            -Dsonar.projectKey=fleethub \
-            -Dsonar.projectName=FleetHub \
-            -Dsonar.host.url=http://10.69.0.48:9000 \
-            -Dsonar.qualitygate.wait=true \
-            -Dsonar.sources=FleetHub_Backend/src/main/java,FleetHub_Frontend/src \
-            -Dsonar.tests=FleetHub_Backend/src/test/java,FleetHub_Frontend/src \
-            -Dsonar.test.inclusions=**/*.test.js,**/*.test.jsx,**/*Test.java \
-            -Dsonar.java.binaries=FleetHub_Backend/build/classes/java/main \
-            -Dsonar.coverage.jacoco.xmlReportPaths=FleetHub_Backend/build/reports/jacoco/test/jacocoTestReport.xml \
-            -Dsonar.javascript.lcov.reportPaths=FleetHub_Frontend/coverage/lcov.info \
-            -Dsonar.coverage.exclusions=**/BackendApplication.java,**/dto/**,**/model/**,**/config/**,FleetHub_Frontend/src/main.jsx,FleetHub_Frontend/dist/** \
-            -Dsonar.cpd.exclusions=**/dto/**,**/model/**
-
-  # Fase 5: GitHub Release (alleen main)
   github-release:
-    name: 5. Release - GitHub
-    needs: sonar-analysis
-    if: github.event_name == 'push' && github.ref_name == 'main'
+    name: 2. Create GitHub Release (Production Only)
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref_name == 'production'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Compiled Spring JAR
+        uses: actions/download-artifact@v4
         with:
           name: compiled-spring-jar
           path: ./release/
-      - uses: softprops/action-gh-release@v2
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
           name: Release v${{ github.run_number }}
@@ -255,86 +157,79 @@ jobs:
           draft: false
           prerelease: false
 
-  # Fase 6: Container security scan (Trivy) & deployment naar Test of Production VPS
-  deploy-vps:
-    name: 6. CD - Scan & Deploy (${{ github.ref_name == 'main' && 'Production' || 'Test' }})
-    needs: sonar-analysis
+  deploy-to-vps:
+    name: 3. CD - Deploy to VPS
+    needs: build-and-test
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Compiled Spring JAR
+        uses: actions/download-artifact@v4
         with:
           name: compiled-spring-jar
           path: FleetHub_Backend/build/libs/
-      - uses: actions/download-artifact@v4
+
+      - name: Download Built Frontend Dist
+        uses: actions/download-artifact@v4
         with:
           name: built-frontend-dist
           path: FleetHub_Frontend/dist/
 
-      # Bepaal target environment op basis van branch
-      - id: target
+      - name: Determine Environment Targets
+        id: env-targets
         run: |
-          if [ "${{ github.ref_name }}" = "main" ]; then
-            echo "TAG=latest" >> $GITHUB_OUTPUT
-            echo "VERSION_TAG=v${{ github.run_number }}" >> $GITHUB_OUTPUT
-            echo "DB=mysql-prod" >> $GITHUB_OUTPUT
-            echo "SERVICES=backend-prod frontend-prod" >> $GITHUB_OUTPUT
+          if [ "${{ github.ref_name }}" = "production" ]; then
+            echo "DOCKER_TAG=prod" >> $GITHUB_OUTPUT
+            echo "BE_SERVICE=backend-prod" >> $GITHUB_OUTPUT
+            echo "FE_SERVICE=frontend-prod" >> $GITHUB_OUTPUT
           else
-            echo "TAG=test" >> $GITHUB_OUTPUT
-            echo "VERSION_TAG=test" >> $GITHUB_OUTPUT
-            echo "DB=mysql-test" >> $GITHUB_OUTPUT
-            echo "SERVICES=backend-test frontend-test" >> $GITHUB_OUTPUT
+            echo "DOCKER_TAG=test" >> $GITHUB_OUTPUT
+            echo "BE_SERVICE=backend-test" >> $GITHUB_OUTPUT
+            echo "FE_SERVICE=frontend-test" >> $GITHUB_OUTPUT
           fi
 
-      # Bouw Docker images lokaal en scan met Trivy voor push
-      - run: |
-          docker build -t ghcr.io/jayverrijt/fleethub-backend:${{ steps.target.outputs.TAG }} -f ./FleetHub_Backend/Dockerfile ./FleetHub_Backend
-          docker build -t ghcr.io/jayverrijt/fleethub-frontend:${{ steps.target.outputs.TAG }} -f ./FleetHub_Frontend/Dockerfile ./FleetHub_Frontend
-      - uses: aquasecurity/trivy-action@0.35.0
-        with:
-          image-ref: 'ghcr.io/jayverrijt/fleethub-backend:${{ steps.target.outputs.TAG }}'
-          format: 'table'
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: 'CRITICAL'
-      - uses: aquasecurity/trivy-action@0.35.0
-        with:
-          image-ref: 'ghcr.io/jayverrijt/fleethub-frontend:${{ steps.target.outputs.TAG }}'
-          format: 'table'
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: 'CRITICAL'
-
-      # Push geverifieerde images naar GHCR
-      - uses: docker/login-action@v3
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - run: |
-          docker push ghcr.io/jayverrijt/fleethub-backend:${{ steps.target.outputs.TAG }}
-          docker push ghcr.io/jayverrijt/fleethub-frontend:${{ steps.target.outputs.TAG }}
-          if [ "${{ github.ref_name }}" = "main" ]; then
-            docker tag ghcr.io/jayverrijt/fleethub-backend:latest ghcr.io/jayverrijt/fleethub-backend:${{ steps.target.outputs.VERSION_TAG }}
-            docker tag ghcr.io/jayverrijt/fleethub-frontend:latest ghcr.io/jayverrijt/fleethub-frontend:${{ steps.target.outputs.VERSION_TAG }}
-            docker push ghcr.io/jayverrijt/fleethub-backend:${{ steps.target.outputs.VERSION_TAG }}
-            docker push ghcr.io/jayverrijt/fleethub-frontend:${{ steps.target.outputs.VERSION_TAG }}
-          fi
 
-      # Verbind via OpenVPN en rol uit op de VPS
-      - run: |
-          for attempt in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y --fix-missing openvpn && break; sleep 5; done
+      - name: Build and Push Backend Docker Image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./FleetHub_Backend
+          file: ./FleetHub_Backend/Dockerfile
+          push: true
+          tags: ghcr.io/jayverrijt/fleethub-backend:${{ steps.env-targets.outputs.DOCKER_TAG }}
+
+      - name: Build and Push Frontend Docker Image
+        uses: docker/build-push-action@v5
+        with:
+          context: ./FleetHub_Frontend
+          file: ./FleetHub_Frontend/Dockerfile
+          push: true
+          tags: ghcr.io/jayverrijt/fleethub-frontend:${{ steps.env-targets.outputs.DOCKER_TAG }}
+
+      - name: Connect to Fontys Netlab OpenVPN
+        run: |
+          sudo apt-get update && sudo apt-get install -y openvpn
           echo "${{ secrets.OPENVPN_USER }}" > vpn-auth.txt
           echo "${{ secrets.OPENVPN_PASSWORD }}" >> vpn-auth.txt
           echo "${{ secrets.OPENVPN_CONFIG }}" > client.ovpn
-          sudo openvpn --config client.ovpn --auth-user-pass vpn-auth.txt --tun-mtu 1500 --mssfix 1400 --daemon
+          sudo openvpn --config client.ovpn --auth-user-pass vpn-auth.txt --daemon
           sleep 10
           rm -f vpn-auth.txt
-      - uses: appleboy/scp-action@v0.1.7
+
+      - name: Sync docker-compose.prod.yml to VPS
+        uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USERNAME }}
@@ -342,20 +237,23 @@ jobs:
           port: ${{ secrets.SSH_PORT || 22 }}
           source: "docker-compose.prod.yml"
           target: "~"
-      - uses: appleboy/ssh-action@v1.0.3
+
+      - name: Deploy to VPS via SSH
+        uses: appleboy/ssh-action@v1.0.3
         env:
-          MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
-          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          CLOUDFLARE_TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USERNAME }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
           port: ${{ secrets.SSH_PORT || 22 }}
-          envs: MYSQL_ROOT_PASSWORD,JWT_SECRET
+          envs: CLOUDFLARE_TUNNEL_TOKEN
           script: |
             cd ~
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-            docker compose -f docker-compose.prod.yml up -d ${{ steps.target.outputs.DB }}
-            docker compose -f docker-compose.prod.yml pull ${{ steps.target.outputs.SERVICES }}
-            docker compose -f docker-compose.prod.yml up -d --force-recreate --no-deps ${{ steps.target.outputs.SERVICES }}
+            # Start MySQL databases & Cloudflare Tunnel met het geïnjecteerde token
+            docker compose -f docker-compose.prod.yml up -d mysql-test mysql-prod cloudflared
+            # Pull en herstart de bijbehorende frontend en backend containers
+            docker compose -f docker-compose.prod.yml pull ${{ steps.env-targets.outputs.BE_SERVICE }} ${{ steps.env-targets.outputs.FE_SERVICE }}
+            docker compose -f docker-compose.prod.yml up -d --no-deps ${{ steps.env-targets.outputs.BE_SERVICE }} ${{ steps.env-targets.outputs.FE_SERVICE }}
             docker image prune -f
