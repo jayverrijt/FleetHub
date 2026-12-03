@@ -16,9 +16,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Fase 1: Docs linting & dependency security checks
+  # ==========================================
+  # 1. STATIC CHECKS & SECURITY AUDITS
+  # ==========================================
   check-docs:
-    name: 1a. Check - Docs (Vale)
+    name: Docs · Vale Linter
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,8 +29,8 @@ jobs:
           files: README.md
           fail_on_error: false
 
-  check-frontend-security:
-    name: 1b. Check - Frontend Lint & Audit
+  check-frontend:
+    name: Frontend · ESLint & Audit
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -43,8 +45,8 @@ jobs:
           npm run lint
           npm audit --audit-level=high
 
-  check-backend-security:
-    name: 1c. Check - Backend Dependencies (Trivy)
+  check-backend:
+    name: Backend · Trivy Dependency Scan
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,10 +59,12 @@ jobs:
           ignore-unfixed: true
           severity: 'CRITICAL,HIGH'
 
-  # Fase 2: Compile & package build artifacts
+  # ==========================================
+  # 2. BUILD ARTIFACTS
+  # ==========================================
   build-backend:
-    name: 2a. Build - Backend
-    needs: check-backend-security
+    name: Backend · Build JAR
+    needs: check-backend
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -75,7 +79,6 @@ jobs:
           for attempt in 1 2 3; do
             ./gradlew clean compileJava bootJar -x test --no-daemon && break
             if [ "$attempt" -eq 3 ]; then exit 1; fi
-            echo "Gradle build failed (attempt $attempt), retrying in 15s..."
             sleep 15
           done
       - uses: actions/upload-artifact@v4
@@ -88,8 +91,8 @@ jobs:
           path: FleetHub_Backend/build/classes/java/main/
 
   build-frontend:
-    name: 2b. Build - Frontend
-    needs: check-frontend-security
+    name: Frontend · Build Bundle
+    needs: check-frontend
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -109,9 +112,11 @@ jobs:
           name: built-frontend-dist
           path: FleetHub_Frontend/dist/
 
-  # Fase 3: Unit tests, architecture checks, coverage & mutation testing
+  # ==========================================
+  # 3. AUTOMATED TESTING & COVERAGE
+  # ==========================================
   test-backend:
-    name: 3a. Test - Backend (JUnit, ArchUnit, JaCoCo & PIT)
+    name: Backend · JUnit, ArchUnit, JaCoCo & PIT
     needs: build-backend
     runs-on: ubuntu-latest
     steps:
@@ -127,7 +132,6 @@ jobs:
           for attempt in 1 2 3; do
             ./gradlew test jacocoTestReport jacocoTestCoverageVerification pitest --no-daemon && break
             if [ "$attempt" -eq 3 ]; then exit 1; fi
-            echo "Gradle test failed (attempt $attempt), retrying in 15s..."
             sleep 15
           done
       - if: always()
@@ -147,7 +151,7 @@ jobs:
           path: FleetHub_Backend/build/reports/pitest/
 
   test-frontend:
-    name: 3b. Test - Frontend (Vitest)
+    name: Frontend · Vitest & Coverage
     needs: build-frontend
     runs-on: ubuntu-latest
     steps:
@@ -167,9 +171,90 @@ jobs:
           name: frontend-coverage-report
           path: FleetHub_Frontend/coverage/
 
-  # Fase 4: SonarQube quality gate via OpenVPN
+  e2e-tests:
+    name: E2E · Cypress Full-Stack Suite
+    needs: [build-backend, build-frontend]
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: test_root_password
+          MYSQL_DATABASE: fleethub_e2e
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -u root -ptest_root_password"
+          --health-interval=5s
+          --health-timeout=2s
+          --health-retries=15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: FleetHub_Frontend/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled-spring-jar
+          path: FleetHub_Backend/build/libs/
+      - uses: actions/download-artifact@v4
+        with:
+          name: built-frontend-dist
+          path: FleetHub_Frontend/dist/
+
+      - name: Start Spring Boot Backend
+        env:
+          SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:3306/fleethub_e2e?createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true&useSSL=false
+          SPRING_DATASOURCE_USERNAME: root
+          SPRING_DATASOURCE_PASSWORD: test_root_password
+          JWT_SECRET: "404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970"
+          JWT_EXPIRATION: "86400000"
+          APP_CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173"
+        run: |
+          JAR_FILE=$(ls FleetHub_Backend/build/libs/*.jar | head -n 1)
+          java -jar "$JAR_FILE" > /tmp/backend-e2e.log 2>&1 &
+          for i in {1..45}; do
+            if curl -s -o /dev/null http://localhost:8080/api/auth/login; then
+              echo "Backend ready on port 8080"
+              break
+            fi
+            sleep 2
+          done
+
+      - name: Run Cypress E2E Tests
+        working-directory: ./FleetHub_Frontend
+        env:
+          VITE_API_BASE_URL: http://localhost:8080/api
+        run: |
+          npm ci
+          npx vite --port 5173 --host 127.0.0.1 > /tmp/frontend-e2e.log 2>&1 &
+          for i in {1..20}; do
+            if curl -s -o /dev/null http://localhost:5173; then
+              echo "Frontend ready on port 5173"
+              break
+            fi
+            sleep 1
+          done
+          npx cypress run
+
+      - name: Upload Cypress Screenshots on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cypress-failure-screenshots
+          path: FleetHub_Frontend/cypress/screenshots/
+
+  # ==========================================
+  # 4. QUALITY GATE (SONARQUBE)
+  # ==========================================
   sonar-analysis:
-    name: 4. Quality - SonarQube
+    name: Quality · SonarQube Gate
     needs: [test-backend, test-frontend]
     runs-on: ubuntu-latest
     steps:
@@ -233,33 +318,13 @@ jobs:
             -Dsonar.coverage.exclusions=**/BackendApplication.java,**/dto/**,**/model/**,**/config/**,FleetHub_Frontend/src/main.jsx,FleetHub_Frontend/dist/** \
             -Dsonar.cpd.exclusions=**/dto/**,**/model/**
 
-  # Fase 5: GitHub Release (alleen main)
-  github-release:
-    name: 5. Release - GitHub
-    needs: sonar-analysis
-    if: github.event_name == 'push' && github.ref_name == 'main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: compiled-spring-jar
-          path: ./release/
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ github.run_number }}
-          name: Release v${{ github.run_number }}
-          files: ./release/*.jar
-          draft: false
-          prerelease: false
-
-  # Fase 6: Container security scan (Trivy) & deployment naar Test of Production VPS
-  deploy-vps:
-    name: 6. CD - Scan & Deploy (${{ github.ref_name == 'main' && 'Production' || 'Test' }})
-    needs: sonar-analysis
-    if: github.event_name == 'push'
+  # ==========================================
+  # 5A. DEPLOYMENT · STAGING (feature/*)
+  # ==========================================
+  deploy-staging:
+    name: Deploy · Staging (feature/*)
+    needs: [sonar-analysis, e2e-tests]
+    if: github.event_name == 'push' && github.ref_name != 'main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -275,58 +340,43 @@ jobs:
           name: built-frontend-dist
           path: FleetHub_Frontend/dist/
 
-      # Bepaal target environment op basis van branch
-      - id: target
+      - name: Build Staging Docker Images
         run: |
-          if [ "${{ github.ref_name }}" = "main" ]; then
-            echo "TAG=latest" >> $GITHUB_OUTPUT
-            echo "VERSION_TAG=v${{ github.run_number }}" >> $GITHUB_OUTPUT
-            echo "DB=mysql-prod" >> $GITHUB_OUTPUT
-            echo "SERVICES=backend-prod frontend-prod" >> $GITHUB_OUTPUT
-          else
-            echo "TAG=test" >> $GITHUB_OUTPUT
-            echo "VERSION_TAG=test" >> $GITHUB_OUTPUT
-            echo "DB=mysql-test" >> $GITHUB_OUTPUT
-            echo "SERVICES=backend-test frontend-test" >> $GITHUB_OUTPUT
-          fi
+          docker build -t ghcr.io/jayverrijt/fleethub-backend:test -f ./FleetHub_Backend/Dockerfile ./FleetHub_Backend
+          docker build -t ghcr.io/jayverrijt/fleethub-frontend:test -f ./FleetHub_Frontend/Dockerfile ./FleetHub_Frontend
 
-      # Bouw Docker images lokaal en scan met Trivy voor push
-      - run: |
-          docker build -t ghcr.io/jayverrijt/fleethub-backend:${{ steps.target.outputs.TAG }} -f ./FleetHub_Backend/Dockerfile ./FleetHub_Backend
-          docker build -t ghcr.io/jayverrijt/fleethub-frontend:${{ steps.target.outputs.TAG }} -f ./FleetHub_Frontend/Dockerfile ./FleetHub_Frontend
-      - uses: aquasecurity/trivy-action@0.35.0
+      - name: Scan Backend Image (Trivy)
+        uses: aquasecurity/trivy-action@0.35.0
         with:
-          image-ref: 'ghcr.io/jayverrijt/fleethub-backend:${{ steps.target.outputs.TAG }}'
-          format: 'table'
-          exit-code: '1'
-          ignore-unfixed: true
-          severity: 'CRITICAL'
-      - uses: aquasecurity/trivy-action@0.35.0
-        with:
-          image-ref: 'ghcr.io/jayverrijt/fleethub-frontend:${{ steps.target.outputs.TAG }}'
+          image-ref: 'ghcr.io/jayverrijt/fleethub-backend:test'
           format: 'table'
           exit-code: '1'
           ignore-unfixed: true
           severity: 'CRITICAL'
 
-      # Push geverifieerde images naar GHCR
-      - uses: docker/login-action@v3
+      - name: Scan Frontend Image (Trivy)
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          image-ref: 'ghcr.io/jayverrijt/fleethub-frontend:test'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL'
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - run: |
-          docker push ghcr.io/jayverrijt/fleethub-backend:${{ steps.target.outputs.TAG }}
-          docker push ghcr.io/jayverrijt/fleethub-frontend:${{ steps.target.outputs.TAG }}
-          if [ "${{ github.ref_name }}" = "main" ]; then
-            docker tag ghcr.io/jayverrijt/fleethub-backend:latest ghcr.io/jayverrijt/fleethub-backend:${{ steps.target.outputs.VERSION_TAG }}
-            docker tag ghcr.io/jayverrijt/fleethub-frontend:latest ghcr.io/jayverrijt/fleethub-frontend:${{ steps.target.outputs.VERSION_TAG }}
-            docker push ghcr.io/jayverrijt/fleethub-backend:${{ steps.target.outputs.VERSION_TAG }}
-            docker push ghcr.io/jayverrijt/fleethub-frontend:${{ steps.target.outputs.VERSION_TAG }}
-          fi
 
-      # Verbind via OpenVPN en rol uit op de VPS
-      - run: |
+      - name: Push Staging Images to GHCR
+        run: |
+          docker push ghcr.io/jayverrijt/fleethub-backend:test
+          docker push ghcr.io/jayverrijt/fleethub-frontend:test
+
+      - name: Connect Netlab OpenVPN
+        run: |
           for attempt in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y --fix-missing openvpn && break; sleep 5; done
           echo "${{ secrets.OPENVPN_USER }}" > vpn-auth.txt
           echo "${{ secrets.OPENVPN_PASSWORD }}" >> vpn-auth.txt
@@ -334,7 +384,9 @@ jobs:
           sudo openvpn --config client.ovpn --auth-user-pass vpn-auth.txt --tun-mtu 1500 --mssfix 1400 --daemon
           sleep 10
           rm -f vpn-auth.txt
-      - uses: appleboy/scp-action@v0.1.7
+
+      - name: Copy Compose File to Server
+        uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USERNAME }}
@@ -342,7 +394,9 @@ jobs:
           port: ${{ secrets.SSH_PORT || 22 }}
           source: "docker-compose.prod.yml"
           target: "~"
-      - uses: appleboy/ssh-action@v1.0.3
+
+      - name: Rollout Staging Containers
+        uses: appleboy/ssh-action@v1.0.3
         env:
           MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
@@ -356,7 +410,106 @@ jobs:
           script: |
             cd ~
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-            docker compose -f docker-compose.prod.yml up -d ${{ steps.target.outputs.DB }} cloudflared
-            docker compose -f docker-compose.prod.yml pull ${{ steps.target.outputs.SERVICES }}
-            docker compose -f docker-compose.prod.yml up -d --force-recreate --no-deps ${{ steps.target.outputs.SERVICES }}
+            docker compose -f docker-compose.prod.yml up -d mysql-test cloudflared
+            docker compose -f docker-compose.prod.yml pull backend-test frontend-test
+            docker compose -f docker-compose.prod.yml up -d --force-recreate --no-deps backend-test frontend-test
+            docker image prune -f
+
+  # ==========================================
+  # 5B. DEPLOYMENT · PRODUCTION (main)
+  # ==========================================
+  deploy-production:
+    name: Deploy · Production (main)
+    needs: [sonar-analysis, e2e-tests]
+    if: github.event_name == 'push' && github.ref_name == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled-spring-jar
+          path: FleetHub_Backend/build/libs/
+      - uses: actions/download-artifact@v4
+        with:
+          name: built-frontend-dist
+          path: FleetHub_Frontend/dist/
+
+      - name: Build Production Docker Images
+        run: |
+          docker build -t ghcr.io/jayverrijt/fleethub-backend:latest -t ghcr.io/jayverrijt/fleethub-backend:v${{ github.run_number }} -f ./FleetHub_Backend/Dockerfile ./FleetHub_Backend
+          docker build -t ghcr.io/jayverrijt/fleethub-frontend:latest -t ghcr.io/jayverrijt/fleethub-frontend:v${{ github.run_number }} -f ./FleetHub_Frontend/Dockerfile ./FleetHub_Frontend
+
+      - name: Scan Backend Image (Trivy)
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          image-ref: 'ghcr.io/jayverrijt/fleethub-backend:latest'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL'
+
+      - name: Scan Frontend Image (Trivy)
+        uses: aquasecurity/trivy-action@0.35.0
+        with:
+          image-ref: 'ghcr.io/jayverrijt/fleethub-frontend:latest'
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: 'CRITICAL'
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push Production Images to GHCR
+        run: |
+          docker push ghcr.io/jayverrijt/fleethub-backend:latest
+          docker push ghcr.io/jayverrijt/fleethub-backend:v${{ github.run_number }}
+          docker push ghcr.io/jayverrijt/fleethub-frontend:latest
+          docker push ghcr.io/jayverrijt/fleethub-frontend:v${{ github.run_number }}
+
+      - name: Connect Netlab OpenVPN
+        run: |
+          for attempt in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y --fix-missing openvpn && break; sleep 5; done
+          echo "${{ secrets.OPENVPN_USER }}" > vpn-auth.txt
+          echo "${{ secrets.OPENVPN_PASSWORD }}" >> vpn-auth.txt
+          echo "${{ secrets.OPENVPN_CONFIG }}" > client.ovpn
+          sudo openvpn --config client.ovpn --auth-user-pass vpn-auth.txt --tun-mtu 1500 --mssfix 1400 --daemon
+          sleep 10
+          rm -f vpn-auth.txt
+
+      - name: Copy Compose File to Server
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: ${{ secrets.SSH_PORT || 22 }}
+          source: "docker-compose.prod.yml"
+          target: "~"
+
+      - name: Rollout Production Containers
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          MYSQL_ROOT_PASSWORD: ${{ secrets.MYSQL_ROOT_PASSWORD }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          CLOUDFLARE_TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: ${{ secrets.SSH_PORT || 22 }}
+          envs: MYSQL_ROOT_PASSWORD,JWT_SECRET,CLOUDFLARE_TUNNEL_TOKEN
+          script: |
+            cd ~
+            echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+            docker compose -f docker-compose.prod.yml up -d mysql-prod cloudflared
+            docker compose -f docker-compose.prod.yml pull backend-prod frontend-prod
+            docker compose -f docker-compose.prod.yml up -d --force-recreate --no-deps backend-prod frontend-prod
             docker image prune -f
