@@ -113,7 +113,7 @@ jobs:
           path: FleetHub_Frontend/dist/
 
   # ==========================================
-  # 3. AUTOMATED TESTING & COVERAGE
+  # 3. AUTOMATED UNIT TESTING & COVERAGE
   # ==========================================
   test-backend:
     name: Backend · JUnit, ArchUnit, JaCoCo & PIT
@@ -171,9 +171,80 @@ jobs:
           name: frontend-coverage-report
           path: FleetHub_Frontend/coverage/
 
+  # ==========================================
+  # 4. QUALITY GATE (SONARQUBE)
+  # ==========================================
+  sonar-analysis:
+    name: Quality · SonarQube Gate
+    needs: [test-backend, test-frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+      - uses: actions/download-artifact@v4
+        with:
+          name: backend-classes
+          path: FleetHub_Backend/build/classes/java/main
+      - uses: actions/download-artifact@v4
+        with:
+          name: jacoco-coverage-report
+          path: FleetHub_Backend/build/reports/jacoco/test
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-coverage-report
+          path: FleetHub_Frontend/coverage
+      - name: Connect OpenVPN & Verify SonarQube
+        run: |
+          for attempt in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y --fix-missing openvpn curl && break; sleep 5; done
+          echo "${{ secrets.OPENVPN_USER }}" > vpn-auth.txt
+          echo "${{ secrets.OPENVPN_PASSWORD }}" >> vpn-auth.txt
+          echo "${{ secrets.OPENVPN_CONFIG }}" > client.ovpn
+          sudo touch /tmp/openvpn.log && sudo chmod 666 /tmp/openvpn.log
+          sudo openvpn --config client.ovpn --auth-user-pass vpn-auth.txt --tun-mtu 1500 --mssfix 1400 --log /tmp/openvpn.log --daemon
+          for i in {1..30}; do
+            sudo grep -q "Initialization Sequence Completed" /tmp/openvpn.log 2>/dev/null && break
+            sleep 1
+          done
+          sleep 3
+          curl --silent --show-error --connect-timeout 8 --max-time 15 http://10.69.0.48:9000/api/system/status
+          echo ""
+          rm -f vpn-auth.txt
+      - name: Run SonarScanner
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          SCANNER_VERSION="7.2.0.5079"
+          curl -sSLo /tmp/sonar-scanner.zip "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${SCANNER_VERSION}-linux-x64.zip"
+          unzip -q /tmp/sonar-scanner.zip -d /tmp
+          SCANNER_DIR="/tmp/sonar-scanner-${SCANNER_VERSION}-linux-x64"
+          rm -rf "${SCANNER_DIR}/jre" && ln -s "${JAVA_HOME}" "${SCANNER_DIR}/jre"
+          "${SCANNER_DIR}/bin/sonar-scanner" \
+            -Dsonar.scanner.skipJreProvisioning=true \
+            -Dsonar.scanner.socketTimeout=120 \
+            -Dsonar.projectKey=fleethub \
+            -Dsonar.projectName=FleetHub \
+            -Dsonar.host.url=http://10.69.0.48:9000 \
+            -Dsonar.qualitygate.wait=true \
+            -Dsonar.sources=FleetHub_Backend/src/main/java,FleetHub_Frontend/src \
+            -Dsonar.tests=FleetHub_Backend/src/test/java,FleetHub_Frontend/src \
+            -Dsonar.test.inclusions=**/*.test.js,**/*.test.jsx,**/*Test.java \
+            -Dsonar.java.binaries=FleetHub_Backend/build/classes/java/main \
+            -Dsonar.coverage.jacoco.xmlReportPaths=FleetHub_Backend/build/reports/jacoco/test/jacocoTestReport.xml \
+            -Dsonar.javascript.lcov.reportPaths=FleetHub_Frontend/coverage/lcov.info \
+            -Dsonar.coverage.exclusions=**/BackendApplication.java,**/dto/**,**/model/**,**/config/**,FleetHub_Frontend/src/main.jsx,FleetHub_Frontend/dist/** \
+            -Dsonar.cpd.exclusions=**/dto/**,**/model/**
+
+  # ==========================================
+  # 5. FULL-STACK E2E TESTS (CYPRESS)
+  # ==========================================
   e2e-tests:
     name: E2E · Cypress Full-Stack Suite
-    needs: [build-backend, build-frontend]
+    needs: [sonar-analysis, build-backend, build-frontend]
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -251,79 +322,11 @@ jobs:
           path: FleetHub_Frontend/cypress/screenshots/
 
   # ==========================================
-  # 4. QUALITY GATE (SONARQUBE)
-  # ==========================================
-  sonar-analysis:
-    name: Quality · SonarQube Gate
-    needs: [test-backend, test-frontend]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '21'
-      - uses: actions/download-artifact@v4
-        with:
-          name: backend-classes
-          path: FleetHub_Backend/build/classes/java/main
-      - uses: actions/download-artifact@v4
-        with:
-          name: jacoco-coverage-report
-          path: FleetHub_Backend/build/reports/jacoco/test
-      - uses: actions/download-artifact@v4
-        with:
-          name: frontend-coverage-report
-          path: FleetHub_Frontend/coverage
-      - name: Connect OpenVPN & Verify SonarQube
-        run: |
-          for attempt in 1 2 3; do sudo apt-get update -qq && sudo apt-get install -y --fix-missing openvpn curl && break; sleep 5; done
-          echo "${{ secrets.OPENVPN_USER }}" > vpn-auth.txt
-          echo "${{ secrets.OPENVPN_PASSWORD }}" >> vpn-auth.txt
-          echo "${{ secrets.OPENVPN_CONFIG }}" > client.ovpn
-          sudo touch /tmp/openvpn.log && sudo chmod 666 /tmp/openvpn.log
-          sudo openvpn --config client.ovpn --auth-user-pass vpn-auth.txt --tun-mtu 1500 --mssfix 1400 --log /tmp/openvpn.log --daemon
-          for i in {1..30}; do
-            sudo grep -q "Initialization Sequence Completed" /tmp/openvpn.log 2>/dev/null && break
-            sleep 1
-          done
-          sleep 3
-          curl --silent --show-error --connect-timeout 8 --max-time 15 http://10.69.0.48:9000/api/system/status
-          echo ""
-          rm -f vpn-auth.txt
-      - name: Run SonarScanner
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: |
-          SCANNER_VERSION="7.2.0.5079"
-          curl -sSLo /tmp/sonar-scanner.zip "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-${SCANNER_VERSION}-linux-x64.zip"
-          unzip -q /tmp/sonar-scanner.zip -d /tmp
-          SCANNER_DIR="/tmp/sonar-scanner-${SCANNER_VERSION}-linux-x64"
-          rm -rf "${SCANNER_DIR}/jre" && ln -s "${JAVA_HOME}" "${SCANNER_DIR}/jre"
-          "${SCANNER_DIR}/bin/sonar-scanner" \
-            -Dsonar.scanner.skipJreProvisioning=true \
-            -Dsonar.scanner.socketTimeout=120 \
-            -Dsonar.projectKey=fleethub \
-            -Dsonar.projectName=FleetHub \
-            -Dsonar.host.url=http://10.69.0.48:9000 \
-            -Dsonar.qualitygate.wait=true \
-            -Dsonar.sources=FleetHub_Backend/src/main/java,FleetHub_Frontend/src \
-            -Dsonar.tests=FleetHub_Backend/src/test/java,FleetHub_Frontend/src \
-            -Dsonar.test.inclusions=**/*.test.js,**/*.test.jsx,**/*Test.java \
-            -Dsonar.java.binaries=FleetHub_Backend/build/classes/java/main \
-            -Dsonar.coverage.jacoco.xmlReportPaths=FleetHub_Backend/build/reports/jacoco/test/jacocoTestReport.xml \
-            -Dsonar.javascript.lcov.reportPaths=FleetHub_Frontend/coverage/lcov.info \
-            -Dsonar.coverage.exclusions=**/BackendApplication.java,**/dto/**,**/model/**,**/config/**,FleetHub_Frontend/src/main.jsx,FleetHub_Frontend/dist/** \
-            -Dsonar.cpd.exclusions=**/dto/**,**/model/**
-
-  # ==========================================
-  # 5A. DEPLOYMENT · STAGING (feature/*)
+  # 6A. DEPLOYMENT · STAGING (feature/*)
   # ==========================================
   deploy-staging:
     name: Deploy · Staging (feature/*)
-    needs: [sonar-analysis, e2e-tests]
+    needs: e2e-tests
     if: github.event_name == 'push' && github.ref_name != 'main'
     runs-on: ubuntu-latest
     permissions:
@@ -416,11 +419,11 @@ jobs:
             docker image prune -f
 
   # ==========================================
-  # 5B. DEPLOYMENT · PRODUCTION (main)
+  # 6B. DEPLOYMENT · PRODUCTION (main)
   # ==========================================
   deploy-production:
     name: Deploy · Production (main)
-    needs: [sonar-analysis, e2e-tests]
+    needs: e2e-tests
     if: github.event_name == 'push' && github.ref_name == 'main'
     runs-on: ubuntu-latest
     permissions:
