@@ -236,15 +236,15 @@ jobs:
             -Dsonar.java.binaries=FleetHub_Backend/build/classes/java/main \
             -Dsonar.coverage.jacoco.xmlReportPaths=FleetHub_Backend/build/reports/jacoco/test/jacocoTestReport.xml \
             -Dsonar.javascript.lcov.reportPaths=FleetHub_Frontend/coverage/lcov.info \
-            -Dsonar.coverage.exclusions=**/BackendApplication.java,**/dto/**,**/model/**,**/config/**,FleetHub_Frontend/src/main.jsx,FleetHub_Frontend/dist/** \
-            -Dsonar.cpd.exclusions=**/dto/**,**/model/**
+            -Dsonar.coverage.exclusions=**/BackendApplication.java,**/dto/**,**/model/**,**/config/**,FleetHub_Frontend/src/main.jsx,FleetHub_Frontend/dist/**,FleetHub_Frontend/cypress/** \
+            -Dsonar.cpd.exclusions=**/dto/**,**/model/**,FleetHub_Frontend/cypress/**
 
   # ==========================================
   # 5. FULL-STACK E2E TESTS (CYPRESS)
   # ==========================================
   e2e-tests:
     name: E2E · Cypress Full-Stack Suite
-    needs: [sonar-analysis, build-backend, build-frontend]
+    needs: sonar-analysis
     runs-on: ubuntu-latest
     services:
       mysql:
@@ -279,40 +279,57 @@ jobs:
           name: built-frontend-dist
           path: FleetHub_Frontend/dist/
 
-      - name: Start Spring Boot Backend
+      - name: Start Spring Boot Backend & Run Cypress E2E Tests
         env:
-          SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:3306/fleethub_e2e?createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true&useSSL=false
+          SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:3306/fleethub_e2e?createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=UTC
           SPRING_DATASOURCE_USERNAME: root
           SPRING_DATASOURCE_PASSWORD: test_root_password
           JWT_SECRET: "404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970"
           JWT_EXPIRATION: "86400000"
           APP_CORS_ALLOWED_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173"
+          VITE_API_BASE_URL: http://127.0.0.1:8080/api
         run: |
           JAR_FILE=$(ls FleetHub_Backend/build/libs/*.jar | head -n 1)
           java -jar "$JAR_FILE" > /tmp/backend-e2e.log 2>&1 &
+          BACKEND_PID=$!
+
+          BACKEND_READY=false
           for i in {1..45}; do
-            if curl -s -o /dev/null http://localhost:8080/api/auth/login; then
+            if curl -s -o /dev/null http://127.0.0.1:8080/api/fleet/positions; then
               echo "Backend ready on port 8080"
+              BACKEND_READY=true
               break
+            fi
+            if ! kill -0 $BACKEND_PID 2>/dev/null; then
+              echo "Backend process crashed! Log output:"
+              cat /tmp/backend-e2e.log
+              exit 1
             fi
             sleep 2
           done
 
-      - name: Run Cypress E2E Tests
-        working-directory: ./FleetHub_Frontend
-        env:
-          VITE_API_BASE_URL: http://localhost:8080/api
-        run: |
+          if [ "$BACKEND_READY" = false ]; then
+            echo "Timeout waiting for backend. Log output:"
+            cat /tmp/backend-e2e.log
+            exit 1
+          fi
+
+          cd FleetHub_Frontend
           npm ci
-          npx vite --port 5173 --host 127.0.0.1 > /tmp/frontend-e2e.log 2>&1 &
+          npx vite --port 5173 --host 0.0.0.0 > /tmp/frontend-e2e.log 2>&1 &
           for i in {1..20}; do
-            if curl -s -o /dev/null http://localhost:5173; then
+            if curl -s -o /dev/null http://127.0.0.1:5173; then
               echo "Frontend ready on port 5173"
               break
             fi
             sleep 1
           done
-          npx cypress run
+
+          npx cypress run || {
+            echo "Cypress failed! Backend logs:"
+            cat /tmp/backend-e2e.log
+            exit 1
+          }
 
       - name: Upload Cypress Screenshots on Failure
         if: failure()
