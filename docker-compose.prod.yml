@@ -23,16 +23,15 @@ services:
     image: ghcr.io/jayverrijt/fleethub-backend:test
     container_name: fleethub-api-test
     restart: unless-stopped
-    ports:
-      - "8081:8080"
     environment:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql-test:3306/fleethub_test?createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true&useSSL=false
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:-test_root_password}
       JWT_SECRET: ${JWT_SECRET:-404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
       JWT_EXPIRATION: "86400000"
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS_TEST:-http://10.69.0.48:3000}
-      APP_CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS_TEST:-http://10.69.0.48:3000}
+      APP_COOKIE_SECURE: "true"
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS_TEST:-https://fleethub-staging.jayverrijt.nl}
+      APP_CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS_TEST:-https://fleethub-staging.jayverrijt.nl}
     depends_on:
       mysql-test:
         condition: service_healthy
@@ -43,8 +42,6 @@ services:
     image: ghcr.io/jayverrijt/fleethub-frontend:test
     container_name: fleethub-frontend-test
     restart: unless-stopped
-    ports:
-      - "3000:80"
     networks:
       - fleethub-net
 
@@ -72,16 +69,15 @@ services:
     image: ghcr.io/jayverrijt/fleethub-backend:latest
     container_name: fleethub-api-prod
     restart: unless-stopped
-    ports:
-      - "8080:8080"
     environment:
       SPRING_DATASOURCE_URL: jdbc:mysql://mysql-prod:3306/fleethub_prod?createDatabaseIfNotExist=true&allowPublicKeyRetrieval=true&useSSL=false
       SPRING_DATASOURCE_USERNAME: root
       SPRING_DATASOURCE_PASSWORD: ${MYSQL_ROOT_PASSWORD:-prod_root_password}
       JWT_SECRET: ${JWT_SECRET:-404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970}
       JWT_EXPIRATION: "86400000"
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS_PROD:-http://10.69.0.48}
-      APP_CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS_PROD:-http://10.69.0.48}
+      APP_COOKIE_SECURE: "true"
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS_PROD:-https://fleethub.jayverrijt.nl}
+      APP_CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS_PROD:-https://fleethub.jayverrijt.nl}
     depends_on:
       mysql-prod:
         condition: service_healthy
@@ -92,8 +88,6 @@ services:
     image: ghcr.io/jayverrijt/fleethub-frontend:latest
     container_name: fleethub-frontend-prod
     restart: unless-stopped
-    ports:
-      - "80:80"
     networks:
       - fleethub-net
 
@@ -114,8 +108,9 @@ services:
       - sonarqube_logs:/opt/sonarqube/logs
     networks:
       - fleethub-net
+
   # ==========================================
-  # Cloudflare Tunnel
+  # CLOUDFLARE TUNNEL (HTTPS & WSS Same-Origin)
   # ==========================================
   cloudflared:
     image: cloudflare/cloudflared:latest
@@ -124,6 +119,7 @@ services:
     command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
     networks:
       - fleethub-net
+
 volumes:
   mysql_test_data:
   mysql_prod_data:

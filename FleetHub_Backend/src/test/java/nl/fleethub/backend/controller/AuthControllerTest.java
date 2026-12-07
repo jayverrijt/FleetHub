@@ -1,6 +1,5 @@
 package nl.fleethub.backend.controller;
 
-import tools.jackson.databind.ObjectMapper;
 import nl.fleethub.backend.dto.AuthResponse;
 import nl.fleethub.backend.dto.LoginRequest;
 import nl.fleethub.backend.exception.GlobalExceptionHandler;
@@ -11,11 +10,15 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.ObjectMapper;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -24,6 +27,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @WebMvcTest(AuthController.class)
 @AutoConfigureMockMvc(addFilters = false)
 @Import(GlobalExceptionHandler.class)
+@TestPropertySource(properties = "app.cookie.secure=true")
 class AuthControllerTest {
 
     @Autowired
@@ -36,7 +40,7 @@ class AuthControllerTest {
     private AuthService authService;
 
     @Test
-    @DisplayName("API-AUTH-01: Succesvol inloggen retourneert 200 OK en zet HttpOnly cookie")
+    @DisplayName("API-AUTH-01: Succesvol inloggen retourneert 200 OK en zet beveiligde HttpOnly cookie")
     void login_Success_SetsCookieAndReturnsUser() throws Exception {
         LoginRequest request = new LoginRequest("driver1@fleethub.nl", "password123");
         AuthResponse response = new AuthResponse(
@@ -53,20 +57,22 @@ class AuthControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
-                .andExpect(cookie().exists("jwt_token"))
-                .andExpect(cookie().httpOnly("jwt_token", true))
-                .andExpect(cookie().value("jwt_token", "mocked-jwt-token"))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("jwt_token=mocked-jwt-token")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("HttpOnly")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Secure")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("SameSite=Lax")))
                 .andExpect(jsonPath("$.email").value("driver1@fleethub.nl"))
                 .andExpect(jsonPath("$.fullName").value("Jan de Vries"))
                 .andExpect(jsonPath("$.role").value("ROLE_COURIER"));
     }
 
     @Test
-    @DisplayName("API-AUTH-02: Uitloggen wist het jwt_token cookie (maxAge = 0)")
+    @DisplayName("API-AUTH-02: Uitloggen wist het jwt_token cookie (Max-Age=0)")
     void logout_Success_ClearsCookie() throws Exception {
         mockMvc.perform(post("/api/auth/logout"))
                 .andExpect(status().isOk())
-                .andExpect(cookie().maxAge("jwt_token", 0));
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("jwt_token=")))
+                .andExpect(header().string(HttpHeaders.SET_COOKIE, containsString("Max-Age=0")));
     }
 
     @Test
