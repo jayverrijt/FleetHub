@@ -42,9 +42,6 @@ public class DeliveryStop {
     @Column(nullable = false)
     private StopStatus status;
 
-    @Column(name = "estimated_arrival")
-    private LocalDateTime estimatedArrival;
-
     @Column(name = "completed_at")
     private LocalDateTime completedAt;
 
@@ -54,20 +51,19 @@ public class DeliveryStop {
     public DeliveryStop(Long id, String orderNumber, String recipientName,
                         String address, String city, int sequenceOrder,
                         StopStatus status, Long driverId) {
-        this(id, null, driverId, orderNumber, recipientName, sequenceOrder, address, city, null, null, status, null, null);
+        this(id, null, driverId, orderNumber, recipientName, sequenceOrder, address, city, null, null, status, null);
     }
 
     public DeliveryStop(Long id, String orderNumber, String recipientName,
                         String address, String city, int sequenceOrder,
                         StopStatus status, Long driverId, LocalDateTime completedAt) {
-        this(id, null, driverId, orderNumber, recipientName, sequenceOrder, address, city, null, null, status, null, completedAt);
+        this(id, null, driverId, orderNumber, recipientName, sequenceOrder, address, city, null, null, status, completedAt);
     }
 
     public DeliveryStop(Long id, Long routeId, Long driverId, String orderNumber,
                         String recipientName, int sequenceOrder, String address,
                         String city, Double latitude, Double longitude,
-                        StopStatus status, LocalDateTime estimatedArrival,
-                        LocalDateTime completedAt) {
+                        StopStatus status, LocalDateTime completedAt) {
         this.id = id;
         this.routeId = routeId;
         this.driverId = driverId;
@@ -79,11 +75,9 @@ public class DeliveryStop {
         this.latitude = latitude;
         this.longitude = longitude;
         this.status = status;
-        this.estimatedArrival = estimatedArrival;
         this.completedAt = completedAt;
     }
 
-    // Getters en Setters
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
@@ -116,9 +110,6 @@ public class DeliveryStop {
 
     public StopStatus getStatus() { return status; }
     public void setStatus(StopStatus status) { this.status = status; }
-
-    public LocalDateTime getEstimatedArrival() { return estimatedArrival; }
-    public void setEstimatedArrival(LocalDateTime estimatedArrival) { this.estimatedArrival = estimatedArrival; }
 
     public LocalDateTime getCompletedAt() { return completedAt; }
     public void setCompletedAt(LocalDateTime completedAt) { this.completedAt = completedAt; }

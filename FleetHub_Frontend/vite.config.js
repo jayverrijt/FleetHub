@@ -1,7 +1,6 @@
-import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
 
-// https://vite.dev/config/
 export default defineConfig({
   plugins: [react()],
   test: {
@@ -11,7 +10,16 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'lcov'],
       reportsDirectory: './coverage',
-      exclude: ['src/main.jsx', 'dist/**', '**/*.d.ts']
-    }
-  }
+      all: true,
+      include: ['src/**/*.{js,jsx}'],
+      exclude: [
+        'src/main.jsx',
+        'src/assets/**',
+        'src/**/__tests__/**',
+        'dist/**',
+        'cypress/**',
+        '**/*.d.ts',
+      ],
+    },
+  },
 });

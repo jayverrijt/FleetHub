@@ -45,7 +45,7 @@ class StopControllerTest {
         DeliveryStop updatedStop = new DeliveryStop(
                 1L, 104L, 1L, "ORD-1001", "Fontys Rachelsmolen R1",
                 1, "Rachelsmolen 1", "Eindhoven", 51.4518, 5.4815,
-                StopStatus.DELIVERED, null, null
+                StopStatus.DELIVERED, null
         );
 
         when(stopService.updateStopStatus(eq(1L), eq(StopStatus.DELIVERED))).thenReturn(updatedStop);
@@ -98,7 +98,7 @@ class StopControllerTest {
         DeliveryStop createdStop = new DeliveryStop(
                 14L, 104L, 1L, "ORD-NEW", "Nieuwe Klant",
                 8, "Kanaaldijk-Zuid 7", "Eindhoven", 51.4361, 5.4924,
-                StopStatus.PENDING, null, null
+                StopStatus.PENDING, null
         );
 
         when(stopService.createStop(any(CreateStopRequest.class))).thenReturn(createdStop);

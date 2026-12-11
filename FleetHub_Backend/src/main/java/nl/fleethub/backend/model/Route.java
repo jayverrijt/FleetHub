@@ -1,6 +1,7 @@
 package nl.fleethub.backend.model;
 
 import jakarta.persistence.*;
+import java.time.LocalDateTime;
 
 @Entity
 @Table(name = "routes")
@@ -22,15 +23,23 @@ public class Route {
     @Column(nullable = false)
     private String status;
 
+    @Column(name = "start_time")
+    private LocalDateTime startTime;
+
     public Route() {
     }
 
     public Route(Long id, String name, Long driverId, Long vehicleId, String status) {
+        this(id, name, driverId, vehicleId, status, null);
+    }
+
+    public Route(Long id, String name, Long driverId, Long vehicleId, String status, LocalDateTime startTime) {
         this.id = id;
         this.name = name;
         this.driverId = driverId;
         this.vehicleId = vehicleId;
         this.status = status;
+        this.startTime = startTime;
     }
 
     public Long getId() {
@@ -71,5 +80,13 @@ public class Route {
 
     public void setStatus(String status) {
         this.status = status;
+    }
+
+    public LocalDateTime getStartTime() {
+        return startTime;
+    }
+
+    public void setStartTime(LocalDateTime startTime) {
+        this.startTime = startTime;
     }
 }

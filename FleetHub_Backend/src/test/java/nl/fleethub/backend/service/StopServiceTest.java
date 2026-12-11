@@ -2,8 +2,11 @@ package nl.fleethub.backend.service;
 
 import nl.fleethub.backend.dto.CreateStopRequest;
 import nl.fleethub.backend.dto.CustomerTrackingResponse;
+import nl.fleethub.backend.dto.DriverLocationPayload;
 import nl.fleethub.backend.model.DeliveryStop;
+import nl.fleethub.backend.model.Route;
 import nl.fleethub.backend.model.StopStatus;
+import nl.fleethub.backend.repository.interfaces.RouteRepository;
 import nl.fleethub.backend.repository.interfaces.StopRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -28,7 +31,13 @@ class StopServiceTest {
     private StopRepository stopRepository;
 
     @Mock
+    private RouteRepository routeRepository;
+
+    @Mock
     private GeocodingService geocodingService;
+
+    @Mock(lenient = true)
+    private FleetTelemetryService fleetTelemetryService;
 
     @InjectMocks
     private StopService stopService;
@@ -38,6 +47,7 @@ class StopServiceTest {
     @BeforeEach
     void setUp() {
         sampleStop = new DeliveryStop(1L, "ORD-1001", "Jan de Vries", "Kerkstraat 12", "Eindhoven", 1, StopStatus.PENDING, 101L);
+        when(fleetTelemetryService.getActiveFleetSnapshot()).thenReturn(List.of());
     }
 
     @Test
@@ -188,24 +198,42 @@ class StopServiceTest {
     }
 
     @Test
-    void getTrackingInfo_Success() {
-        DeliveryStop stop = new DeliveryStop();
-        stop.setOrderNumber("ORD-1001");
-        stop.setRecipientName("Sophie Jansen");
-        stop.setAddress("Frederiklaan 10");
-        stop.setCity("Eindhoven");
-        stop.setStatus(StopStatus.PENDING);
-        stop.setEstimatedArrival(LocalDateTime.of(2026, 10, 14, 16, 30));
+    void getTrackingInfo_CalculatesSequentialRouteEta_AndLiveDriverLocation_Success() {
+        LocalDateTime futureStart = LocalDateTime.now().plusHours(2);
+        Route route = new Route(104L, "Route #104", 1L, 1L, "PLANNED", futureStart);
 
-        when(stopRepository.findByOrderNumber("ORD-1001")).thenReturn(Optional.of(stop));
+        DeliveryStop stop1 = new DeliveryStop(1L, 104L, 1L, "ORD-1001", "Fontys", 1, "Rachelsmolen 1", "Eindhoven", 51.4518, 5.4815, StopStatus.PENDING, null);
+        DeliveryStop stop2 = new DeliveryStop(2L, 104L, 1L, "ORD-1002", "Sophie Jansen", 2, "Kievitstraat 36", "Helmond", 51.48865, 5.6552, StopStatus.PENDING, null);
 
-        CustomerTrackingResponse response = stopService.getTrackingInfo("ORD-1001");
+        DriverLocationPayload liveDriver = new DriverLocationPayload();
+        liveDriver.setVehicleId(1L);
+        liveDriver.setDriverId(1L);
+        liveDriver.setLatitude(51.4490);
+        liveDriver.setLongitude(5.4750);
 
-        assertNotNull(response);
-        assertEquals("ORD-1001", response.getOrderNumber());
-        assertEquals("Sophie Jansen", response.getRecipientName());
-        assertEquals(StopStatus.PENDING, response.getStatus());
-        verify(stopRepository, times(1)).findByOrderNumber("ORD-1001");
+        when(stopRepository.findByOrderNumber("ORD-1001")).thenReturn(Optional.of(stop1));
+        when(stopRepository.findByOrderNumber("ORD-1002")).thenReturn(Optional.of(stop2));
+        when(routeRepository.findById(104L)).thenReturn(Optional.of(route));
+        when(stopRepository.findByRouteId(104L)).thenReturn(List.of(stop1, stop2));
+        when(fleetTelemetryService.getActiveFleetSnapshot()).thenReturn(List.of(liveDriver));
+
+        CustomerTrackingResponse res1 = stopService.getTrackingInfo("ORD-1001");
+        CustomerTrackingResponse res2 = stopService.getTrackingInfo("ORD-1002");
+
+        assertNotNull(res1.getEstimatedArrival());
+        assertNotNull(res2.getEstimatedArrival());
+        assertTrue(res1.getEstimatedArrival().isAfter(futureStart));
+        assertTrue(res2.getEstimatedArrival().isAfter(res1.getEstimatedArrival()));
+
+        // Stop 1 is aan de beurt: live chauffeurscoördinaten worden meegegeven
+        assertEquals(1, res1.getStopsRemaining());
+        assertEquals(51.4490, res1.getDriverLatitude());
+        assertEquals(5.4750, res1.getDriverLongitude());
+
+        // Stop 2 heeft nog 1 tussenstop: geen live chauffeurscoördinaten om privacyredenen
+        assertEquals(2, res2.getStopsRemaining());
+        assertNull(res2.getDriverLatitude());
+        assertNull(res2.getDriverLongitude());
     }
 
     @Test
@@ -242,7 +270,7 @@ class StopServiceTest {
         DeliveryStop expectedSavedStop = new DeliveryStop(
                 10L, 104L, 1L, "ORD-9999", "Test Klant",
                 9, "Kerkstraat 1", "Eindhoven", 51.44, 5.46,
-                StopStatus.PENDING, null, null
+                StopStatus.PENDING, null
         );
 
         when(stopRepository.save(any(DeliveryStop.class))).thenReturn(expectedSavedStop);
