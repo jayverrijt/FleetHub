@@ -1,384 +1,372 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { fetchTrackingInfo } from '../services/trackingService';
 import CustomerTrackingMap from '../components/CustomerTrackingMap';
 
+function formatTime(isoString) {
+    if (!isoString) return null;
+    const date = new Date(isoString);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
+}
+
+function formatDateTime(isoString) {
+    if (!isoString) return null;
+    const date = new Date(isoString);
+    if (Number.isNaN(date.getTime())) return null;
+    return date.toLocaleString('nl-NL', {
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit'
+    });
+}
+
 export default function CustomerTrackingView({ initialOrderNumber = '' }) {
-    const [searchInput, setSearchInput] = useState(initialOrderNumber);
+    const [orderInput, setOrderInput] = useState(initialOrderNumber || '');
     const [trackingData, setTrackingData] = useState(null);
-    const [loading, setLoading] = useState(() => Boolean(initialOrderNumber));
-    const [error, setError] = useState(null);
-    const [copiedLink, setCopiedLink] = useState(false);
-    const [referenceTime, setReferenceTime] = useState(() => Date.now());
+    const [liveRouteMinutes, setLiveRouteMinutes] = useState(null);
+    const [nowMs, setNowMs] = useState(() => Date.now());
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState('');
+    const [copied, setCopied] = useState(false);
 
-    const applyTrackingResult = (data) => {
-        setTrackingData(data);
-        setReferenceTime(Date.now());
-        const shareUrl = `${window.location.origin}/?track=${encodeURIComponent(data.orderNumber)}`;
-        window.history.replaceState({}, '', shareUrl);
-    };
+    const loadOrder = useCallback(async (orderNr, silent = false) => {
+        if (!orderNr || !orderNr.trim()) {
+            if (!silent) setError('Voer een geldig ordernummer in (bijv. ORD-1001).');
+            return;
+        }
+
+        if (!silent) {
+            setLoading(true);
+            setError('');
+            setLiveRouteMinutes(null);
+        }
+
+        try {
+            const data = await fetchTrackingInfo(orderNr.trim());
+            setTrackingData(data);
+            setNowMs(Date.now());
+            setError('');
+        } catch (err) {
+            if (!silent) {
+                setTrackingData(null);
+                setError(err.message || 'Zending niet gevonden');
+            }
+        } finally {
+            if (!silent) setLoading(false);
+        }
+    }, []);
 
     useEffect(() => {
-        if (!initialOrderNumber || !initialOrderNumber.trim()) return;
+        if (!initialOrderNumber) return undefined;
+        const timer = setTimeout(() => {
+            setOrderInput(initialOrderNumber);
+            loadOrder(initialOrderNumber);
+        }, 0);
+        return () => clearTimeout(timer);
+    }, [initialOrderNumber, loadOrder]);
 
-        let isMounted = true;
-
-        fetchTrackingInfo(initialOrderNumber.trim())
-            .then((data) => {
-                if (isMounted) {
-                    applyTrackingResult(data);
-                    setError(null);
-                }
-            })
-            .catch((err) => {
-                if (isMounted) {
-                    setTrackingData(null);
-                    setError(err.message || 'Kon geen gegevens ophalen voor dit ordernummer.');
-                }
-            })
-            .finally(() => {
-                if (isMounted) {
-                    setLoading(false);
-                }
-            });
-
-        return () => {
-            isMounted = false;
-        };
-    }, [initialOrderNumber]);
-
-    // Poll elke 5 seconden zolang de levering actief is, zodat de kaart meebeweegt en verdwijnt na bezorging
+    // Periodieke live-polling elke 5 seconden zolang de bestelling nog onderweg is
     useEffect(() => {
-        if (!trackingData?.orderNumber) return;
-        if (trackingData.status === 'DELIVERED' || trackingData.status === 'FAILED_NOT_HOME') return;
+        if (!trackingData || trackingData.status !== 'PENDING') {
+            return undefined;
+        }
 
-        const intervalId = setInterval(() => {
-            fetchTrackingInfo(trackingData.orderNumber)
-                .then((updated) => {
-                    setTrackingData(updated);
-                    setReferenceTime(Date.now());
-                })
-                .catch(() => {
-                    // Negeer tijdelijke netwerkfout tijdens achtergrond-refresh
-                });
+        const interval = setInterval(() => {
+            setNowMs(Date.now());
+            loadOrder(trackingData.orderNumber, true);
         }, 5000);
 
-        return () => clearInterval(intervalId);
-    }, [trackingData?.orderNumber, trackingData?.status]);
+        return () => clearInterval(interval);
+    }, [trackingData, loadOrder]);
 
-    const handleSearch = async (e) => {
+    const handleSearchSubmit = (e) => {
         e.preventDefault();
-        if (!searchInput || !searchInput.trim()) return;
-
-        setLoading(true);
-        setError(null);
-        setCopiedLink(false);
-
-        try {
-            const data = await fetchTrackingInfo(searchInput.trim());
-            applyTrackingResult(data);
-        } catch (err) {
-            setTrackingData(null);
-            setError(err.message || 'Kon geen gegevens ophalen voor dit ordernummer.');
-        } finally {
-            setLoading(false);
-        }
+        loadOrder(orderInput);
     };
 
-    const handleCopyShareLink = async () => {
+    const handleCopyShareLink = () => {
         if (!trackingData?.orderNumber) return;
         const shareUrl = `${window.location.origin}/?track=${encodeURIComponent(trackingData.orderNumber)}`;
-        try {
-            await navigator.clipboard.writeText(shareUrl);
-            setCopiedLink(true);
-            setTimeout(() => setCopiedLink(false), 2500);
-        } catch {
-            setCopiedLink(false);
+        if (navigator.clipboard?.writeText) {
+            navigator.clipboard.writeText(shareUrl);
         }
+        setCopied(true);
+        setTimeout(() => setCopied(false), 2500);
     };
 
-    const getEtaDetails = (data) => {
-        if (!data || data.status === 'DELIVERED' || data.status === 'FAILED_NOT_HOME') {
-            return null;
+    const handleRouteCalculated = useCallback((info) => {
+        if (info?.durationMinutes) {
+            setLiveRouteMinutes(info.durationMinutes);
+            setNowMs(Date.now());
         }
+    }, []);
 
-        const etaDate = data.estimatedArrival
-            ? new Date(data.estimatedArrival)
-            : new Date(referenceTime + 35 * 60000);
+    const isDelivered = trackingData?.status === 'DELIVERED';
+    const isFailed = trackingData?.status === 'FAILED_NOT_HOME';
+    const isPending = trackingData?.status === 'PENDING';
+    const showLiveMap =
+        isPending &&
+        trackingData?.stopsRemaining === 1 &&
+        typeof trackingData?.driverLatitude === 'number' &&
+        typeof trackingData?.driverLongitude === 'number' &&
+        typeof trackingData?.destinationLatitude === 'number' &&
+        typeof trackingData?.destinationLongitude === 'number';
 
-        const endWindow = new Date(etaDate.getTime() + 30 * 60000);
-        const formatTime = (date) =>
-            date.toLocaleTimeString('nl-NL', { hour: '2-digit', minute: '2-digit' });
+    const backendEtaDate = trackingData?.estimatedArrival ? new Date(trackingData.estimatedArrival) : null;
 
-        const diffMinutes = Math.max(1, Math.round((etaDate.getTime() - referenceTime) / 60000));
-        const isArrivingSoon = diffMinutes <= 60;
+    // Gebruik de werkelijke OSRM-rijtijd wanneer beschikbaar; anders de backend E.T.A.
+    const effectiveArrivalDate =
+        showLiveMap && liveRouteMinutes !== null
+            ? new Date(nowMs + liveRouteMinutes * 60000)
+            : backendEtaDate;
 
-        return {
-            windowText: `${formatTime(etaDate)} - ${formatTime(endWindow)}`,
-            minutesLeft: diffMinutes,
-            isArrivingSoon,
-        };
-    };
+    const effectiveMinutes =
+        showLiveMap && liveRouteMinutes !== null
+            ? liveRouteMinutes
+            : backendEtaDate && !Number.isNaN(backendEtaDate.getTime())
+              ? Math.max(1, Math.round((backendEtaDate.getTime() - nowMs) / 60000))
+              : null;
 
-    const eta = getEtaDetails(trackingData);
+    const etaWindowStart =
+        effectiveArrivalDate && !Number.isNaN(effectiveArrivalDate.getTime())
+            ? formatTime(new Date(effectiveArrivalDate.getTime() - 15 * 60000).toISOString())
+            : null;
+    const etaWindowEnd =
+        effectiveArrivalDate && !Number.isNaN(effectiveArrivalDate.getTime())
+            ? formatTime(new Date(effectiveArrivalDate.getTime() + 15 * 60000).toISOString())
+            : null;
 
-    const isActivelyEnRouteToCustomer =
-        trackingData &&
-        (trackingData.status === 'PENDING' || trackingData.status === 'IN_PROGRESS') &&
-        trackingData.stopsRemaining === 1 &&
-        trackingData.driverLatitude != null &&
-        trackingData.destinationLatitude != null;
-
-    const getStatusStep = (status) => {
-        switch (status) {
-            case 'DELIVERED':
-            case 'FAILED_NOT_HOME':
-                return 3;
-            case 'IN_PROGRESS':
-            case 'PENDING':
-                return 2;
-            default:
-                return 1;
-        }
-    };
-
-    const currentStep = trackingData ? getStatusStep(trackingData.status) : 0;
+    const intermediateStops = Math.max(0, (trackingData?.stopsRemaining ?? 1) - 1);
 
     return (
-        <div className="w-full space-y-5 py-2 sm:py-4">
-            {/* Intro & Zoekkaart */}
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-7 shadow-2xl">
-                <div className="mb-5">
-                    <h1 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                        Volg je zending
-                    </h1>
-                    <p className="text-xs sm:text-sm text-slate-400 mt-1">
-                        Voer je unieke ordernummer in om de actuele bezorgstatus en verwachte aankomsttijd te bekijken.
+        <div className="w-full max-w-3xl mx-auto flex flex-col gap-5">
+            {/* Header + Zoekbalk */}
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xl flex flex-col gap-3">
+                <div>
+                    <h2 className="text-base sm:text-lg font-bold text-white">Volg je zending</h2>
+                    <p className="text-xs text-slate-400">
+                        Bekijk de actuele bezorgstatus en verwachte aankomsttijd van je pakket
                     </p>
                 </div>
 
-                <form onSubmit={handleSearch} className="flex flex-col sm:flex-row gap-2.5">
-                    <input
-                        type="text"
-                        value={searchInput}
-                        onChange={(e) => setSearchInput(e.target.value)}
-                        placeholder="Bijv. ORD-1001"
-                        aria-label="Ordernummer"
-                        className="flex-1 bg-slate-950 border border-slate-800 focus:border-blue-500 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none transition-colors"
-                    />
+                <form onSubmit={handleSearchSubmit} className="flex flex-col sm:flex-row gap-3">
+                    <div className="flex-1">
+                        <label htmlFor="track-order-input" className="sr-only">
+                            Ordernummer
+                        </label>
+                        <input
+                            id="track-order-input"
+                            type="text"
+                            value={orderInput}
+                            onChange={(e) => setOrderInput(e.target.value)}
+                            placeholder="Voer je ordernummer in (bijv. ORD-1001)"
+                            className="w-full bg-slate-950 border border-slate-700 rounded-xl px-4 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                        />
+                    </div>
                     <button
                         type="submit"
                         disabled={loading}
-                        className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-semibold text-sm px-6 py-3 rounded-xl transition-colors cursor-pointer whitespace-nowrap shadow-lg shadow-blue-600/20"
+                        className="bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-bold px-6 py-3 rounded-xl text-sm transition-colors cursor-pointer whitespace-nowrap"
                     >
                         {loading ? 'Zoeken...' : 'Zoek pakket'}
                     </button>
                 </form>
             </div>
 
-            {/* Foutmelding */}
             {error && (
                 <div
                     role="alert"
-                    className="bg-rose-500/10 border border-rose-500/30 text-rose-200 px-5 py-4 rounded-2xl text-sm"
+                    className="bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm px-4 py-3 rounded-xl"
                 >
-                    <p className="font-semibold text-rose-300">Zending niet gevonden</p>
-                    <p className="text-xs text-rose-200/80 mt-1">{error}</p>
+                    {error}
                 </div>
             )}
 
-            {/* Lege beginstaat */}
-            {!trackingData && !loading && !error && (
-                <div className="bg-slate-900/60 border border-slate-800/80 rounded-2xl p-8 text-center">
-                    <p className="text-sm font-medium text-slate-300">
-                        Nog geen order geselecteerd
-                    </p>
+            {!trackingData && !error && !loading && (
+                <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-8 text-center">
+                    <p className="text-sm font-semibold text-slate-300">Nog geen order geselecteerd</p>
                     <p className="text-xs text-slate-500 mt-1">
-                        Gebruik het zoekveld hierboven of open een directe tracking-link.
+                        Vul hierboven een zendingnummer in om je bezorging te volgen.
                     </p>
                 </div>
             )}
 
-            {/* Tracking Resultaat */}
-            {trackingData && !loading && (
-                <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-2xl">
-                    {/* Status Header */}
-                    <div className="p-5 sm:p-7 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            {trackingData && (
+                <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 sm:p-7 shadow-2xl">
+                    {/* Header met zendingnummer & statusbadge */}
+                    <div className="flex flex-wrap justify-between items-start gap-3 pb-5 border-b border-slate-800">
                         <div>
                             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                                 Zendingnummer
                             </span>
-                            <div className="flex items-center gap-3 mt-0.5">
-                                <h2 className="text-2xl sm:text-3xl font-extrabold text-white tracking-tight">
+                            <div className="flex items-center gap-2.5 mt-1">
+                                <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
                                     {trackingData.orderNumber}
-                                </h2>
+                                </h1>
                                 <button
                                     type="button"
                                     onClick={handleCopyShareLink}
                                     className="text-xs bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
                                 >
-                                    {copiedLink ? 'Link gekopieerd' : 'Kopieer link'}
+                                    {copied ? 'Gekopieerd!' : 'Kopieer link'}
                                 </button>
                             </div>
                         </div>
 
-                        <div>
-                            {trackingData.status === 'DELIVERED' && (
-                                <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                                    Bezorgd
-                                </span>
-                            )}
-                            {trackingData.status === 'FAILED_NOT_HOME' && (
-                                <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold bg-rose-500/15 text-rose-400 border border-rose-500/30">
-                                    <span className="w-2 h-2 rounded-full bg-rose-400" />
-                                    Niet thuis — nieuwe poging volgt
-                                </span>
-                            )}
-                            {(trackingData.status === 'PENDING' || trackingData.status === 'IN_PROGRESS') && (
-                                <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full text-xs font-bold bg-blue-500/15 text-blue-400 border border-blue-500/30">
-                                    <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
-                                    Chauffeur is onderweg
-                                </span>
-                            )}
-                        </div>
+                        <span
+                            className={`text-xs font-bold px-3 py-1.5 rounded-full border ${
+                                isDelivered
+                                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                    : isFailed
+                                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                      : 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+                            }`}
+                        >
+                            {isDelivered
+                                ? '● Bezorgd'
+                                : isFailed
+                                  ? '● Niet thuis — nieuwe poging volgt'
+                                  : '● Chauffeur is onderweg'}
+                        </span>
                     </div>
 
-                    {/* Dynamische E.T.A. Kaart */}
-                    {eta && (
+                    {/* E.T.A. Banner */}
+                    {isPending && (
                         <div
                             data-testid="eta-banner"
-                            className="mx-5 sm:mx-7 mt-6 p-5 rounded-xl bg-gradient-to-r from-blue-600/20 to-sky-500/10 border border-blue-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                            className="mt-5 bg-slate-950 border border-slate-800 rounded-xl p-4 sm:p-5 flex flex-wrap justify-between items-center gap-4"
                         >
                             <div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                    <span className="text-xs font-bold uppercase tracking-wider text-blue-400">
+                                <div className="flex items-center gap-2">
+                                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                                         Verwachte bezorgtijd (E.T.A.)
                                     </span>
-                                    {eta.isArrivingSoon && (
-                                        <span className="px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide rounded-full bg-blue-600 text-white">
+                                    {trackingData.stopsRemaining === 1 && (
+                                        <span className="text-[10px] font-extrabold uppercase bg-blue-600 text-white px-2 py-0.5 rounded-full">
                                             Binnenkort bezorgd
                                         </span>
                                     )}
                                 </div>
-                                <p className="text-2xl sm:text-3xl font-extrabold text-white mt-1.5">
-                                    {eta.windowText}
-                                </p>
-                                {trackingData.stopsRemaining > 1 && (
-                                    <p className="text-xs text-slate-300 mt-1">
-                                        Nog {trackingData.stopsRemaining - 1}{' '}
-                                        {trackingData.stopsRemaining - 1 === 1 ? 'tussenstop' : 'tussenstops'} voor jouw bezorging
-                                    </p>
-                                )}
+                                <div className="text-2xl sm:text-3xl font-extrabold text-white mt-1">
+                                    {etaWindowStart && etaWindowEnd
+                                        ? `${etaWindowStart} - ${etaWindowEnd}`
+                                        : 'Wordt berekend...'}
+                                </div>
                             </div>
 
-                            {eta.isArrivingSoon && (
-                                <div className="sm:text-right bg-slate-950/80 px-4 py-3 rounded-xl border border-blue-500/20">
-                                    <p className="text-[11px] uppercase tracking-wider text-slate-400">
+                            {effectiveMinutes !== null && (
+                                <div className="bg-slate-900 border border-slate-800 px-4 py-2.5 rounded-xl text-right">
+                                    <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
                                         Aankomst over
-                                    </p>
-                                    <p className="text-lg font-extrabold text-blue-300 mt-0.5">
-                                        ca. {eta.minutesLeft} min.
-                                    </p>
+                                    </span>
+                                    <span className="text-base sm:text-lg font-extrabold text-blue-400">
+                                        ca. {effectiveMinutes} min.
+                                    </span>
                                 </div>
                             )}
                         </div>
                     )}
 
-                    {/* Live Kaart: Alleen zichtbaar wanneer bezorger onderweg is naar deze klant, en verdwijnt na bezorging */}
-                    {isActivelyEnRouteToCustomer && (
+                    {isDelivered && (
+                        <div className="mt-5 bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-4 text-sm text-emerald-200">
+                            Je pakket is succesvol afgeleverd
+                            {trackingData.completedAt ? ` op ${formatDateTime(trackingData.completedAt)}` : ''}.
+                        </div>
+                    )}
+
+                    {isFailed && (
+                        <div className="mt-5 bg-rose-500/10 border border-rose-500/30 rounded-xl p-4 text-sm text-rose-200">
+                            <span>Niet thuis — nieuwe poging volgt</span>. We hebben je helaas niet op het bezorgadres aangetroffen.
+                        </div>
+                    )}
+
+                    {/* Privacy-melding wanneer chauffeur nog eerdere stops afhandelt */}
+                    {isPending && trackingData.stopsRemaining > 1 && (
+                        <div className="mt-4 bg-slate-950 border border-slate-800 rounded-xl p-4 text-xs text-slate-300 flex items-center justify-between gap-3">
+                            <span>
+                                De chauffeur werkt momenteel nog eerdere stops op de route af. Uit privacyoverwegingen
+                                wordt de live kaart zichtbaar zodra jouw adres de eerstvolgende stop is.
+                            </span>
+                            <span className="bg-slate-900 border border-slate-700 text-blue-400 font-bold px-3 py-1.5 rounded-lg whitespace-nowrap">
+                                Nog {intermediateStops} tussenstops voor jouw bezorging
+                            </span>
+                        </div>
+                    )}
+
+                    {/* Live Kaart (alleen bij stopsRemaining === 1) */}
+                    {showLiveMap && (
                         <CustomerTrackingMap
                             driverLatitude={trackingData.driverLatitude}
                             driverLongitude={trackingData.driverLongitude}
                             destinationLatitude={trackingData.destinationLatitude}
                             destinationLongitude={trackingData.destinationLongitude}
                             address={`${trackingData.address}, ${trackingData.city}`}
+                            onRouteCalculated={handleRouteCalculated}
                         />
                     )}
 
-                    {/* Visuele Voortgangs-stepper */}
-                    <div className="px-5 sm:px-7 py-6 border-b border-slate-800">
-                        <div className="grid grid-cols-3 gap-2.5 sm:gap-4">
-                            {[
-                                {
-                                    step: 1,
-                                    label: 'Aangemeld',
-                                    sub: 'Sorteercentrum',
-                                },
-                                {
-                                    step: 2,
-                                    label: 'Onderweg',
-                                    sub: 'Met koerier',
-                                },
-                                {
-                                    step: 3,
-                                    label:
-                                        trackingData.status === 'FAILED_NOT_HOME'
-                                            ? 'Niet thuis'
-                                            : 'Bezorgd',
-                                    sub: trackingData.completedAt
-                                        ? new Date(trackingData.completedAt).toLocaleTimeString('nl-NL', {
-                                            hour: '2-digit',
-                                            minute: '2-digit',
-                                        })
-                                        : 'Eindbestemming',
-                                },
-                            ].map((item) => {
-                                const isCompleted = currentStep >= item.step;
-                                const isFailed =
-                                    item.step === 3 && trackingData.status === 'FAILED_NOT_HOME';
+                    {/* 3-staps voortgangsbalk */}
+                    <div className="grid grid-cols-3 gap-3 mt-5">
+                        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-center">
+                            <div className="w-6 h-6 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center mx-auto mb-2">
+                                ✓
+                            </div>
+                            <div className="text-xs font-bold text-white">Aangemeld</div>
+                            <div className="text-[11px] text-slate-400">Sorteercentrum</div>
+                        </div>
 
-                                return (
-                                    <div
-                                        key={item.step}
-                                        className="flex flex-col items-center text-center p-3 rounded-xl bg-slate-950 border border-slate-800/80"
-                                    >
-                                        <div
-                                            className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold mb-2 ${
-                                                isFailed
-                                                    ? 'bg-rose-500 text-white'
-                                                    : isCompleted
-                                                        ? 'bg-blue-600 text-white'
-                                                        : 'bg-slate-800 text-slate-500'
-                                            }`}
-                                        >
-                                            {isFailed ? '!' : isCompleted ? '✓' : item.step}
-                                        </div>
-                                        <span
-                                            className={`text-xs font-semibold ${
-                                                isCompleted ? 'text-white' : 'text-slate-500'
-                                            }`}
-                                        >
-                                            {item.label}
-                                        </span>
-                                        <span className="text-[11px] text-slate-400 mt-0.5">
-                                            {item.sub}
-                                        </span>
-                                    </div>
-                                );
-                            })}
+                        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-center">
+                            <div
+                                className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center mx-auto mb-2 ${
+                                    isPending || isDelivered || isFailed
+                                        ? 'bg-blue-600 text-white'
+                                        : 'bg-slate-800 text-slate-400'
+                                }`}
+                            >
+                                ✓
+                            </div>
+                            <div className="text-xs font-bold text-white">Onderweg</div>
+                            <div className="text-[11px] text-slate-400">Met koerier</div>
+                        </div>
+
+                        <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 text-center">
+                            <div
+                                className={`w-6 h-6 rounded-full text-xs font-bold flex items-center justify-center mx-auto mb-2 ${
+                                    isDelivered
+                                        ? 'bg-emerald-600 text-white'
+                                        : isFailed
+                                          ? 'bg-rose-600 text-white'
+                                          : 'bg-slate-800 text-slate-400'
+                                }`}
+                            >
+                                {isDelivered ? '✓' : isFailed ? '!' : '3'}
+                            </div>
+                            <div className="text-xs font-bold text-white">
+                                {isFailed ? 'Niet thuis' : 'Bezorgd'}
+                            </div>
+                            <div className="text-[11px] text-slate-400">Eindbestemming</div>
                         </div>
                     </div>
 
-                    {/* Bezorggegevens */}
-                    <div className="p-5 sm:p-7 grid grid-cols-1 sm:grid-cols-2 gap-5 bg-slate-950/60">
+                    {/* Ontvanger & Bezorgadres */}
+                    <div className="mt-5 pt-5 border-t border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                         <div>
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                            <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
                                 Ontvanger
                             </span>
-                            <p className="text-sm font-semibold text-slate-100 mt-1">
+                            <span className="text-sm font-bold text-white mt-0.5 block">
                                 {trackingData.recipientName}
-                            </p>
+                            </span>
                         </div>
                         <div>
-                            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                            <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
                                 Bezorgadres
                             </span>
-                            <p className="text-sm font-semibold text-slate-100 mt-1">
+                            <span className="text-sm font-bold text-white mt-0.5 block">
                                 {trackingData.address}
-                            </p>
-                            <p className="text-xs text-slate-400 mt-0.5">
-                                {trackingData.city}
-                            </p>
+                            </span>
+                            <span className="text-slate-400 block">{trackingData.city}</span>
                         </div>
                     </div>
                 </div>

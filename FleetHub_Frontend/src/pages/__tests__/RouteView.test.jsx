@@ -11,14 +11,14 @@ vi.mock('../../services/stopService', () => ({
 
 vi.mock('../../components/RouteMap', () => ({
   default: ({ stops, onSelectStop }) => (
-    <div data-testid="mock-route-map">
-      Kaart ({stops?.length || 0} stops)
-      {stops?.[0] && onSelectStop && (
-        <button type="button" onClick={() => onSelectStop(stops[0])}>
-          Selecteer kaartstop
-        </button>
-      )}
-    </div>
+      <div data-testid="mock-route-map">
+        Kaart ({stops?.length || 0} stops)
+        {stops?.[0] && onSelectStop && (
+            <button type="button" onClick={() => onSelectStop(stops[0])}>
+              Selecteer kaartstop
+            </button>
+        )}
+      </div>
   ),
 }));
 
@@ -103,7 +103,7 @@ describe('RouteView Unit Tests', () => {
     await waitFor(() => {
       expect(stopService.updateStopStatus).toHaveBeenCalledWith(2, 'DELIVERED');
       expect(window.alert).toHaveBeenCalledWith(
-        'Gefeliciteerd! Alle stops van deze route zijn voltooid.'
+          'Gefeliciteerd! Alle stops van deze route zijn voltooid.'
       );
       expect(screen.getAllByText('DELIVERED')).toHaveLength(2);
     });

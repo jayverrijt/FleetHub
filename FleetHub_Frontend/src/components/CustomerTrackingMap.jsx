@@ -1,99 +1,137 @@
-import { useEffect } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
+import { fetchDrivingRoute } from '../services/routingService';
 
-const driverIcon = L.divIcon({
-    className: 'customer-driver-marker',
+const driverVanIcon = L.divIcon({
+    className: 'customer-driver-pin',
     html: `
-    <div style="
-      background: #2563eb;
-      border: 2px solid #ffffff;
-      border-radius: 50%;
-      width: 34px;
-      height: 34px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.6);
-    ">
-      <span style="font-size: 16px;">🚐</span>
-    </div>
-  `,
-    iconSize: [34, 34],
-    iconAnchor: [17, 17],
+        <div style="
+            background-color: #2563eb;
+            color: #ffffff;
+            border-radius: 50%;
+            width: 36px;
+            height: 36px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 18px;
+            border: 3px solid #ffffff;
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.55);
+        ">🚐</div>
+    `,
+    iconSize: [36, 36],
+    iconAnchor: [18, 18],
+    popupAnchor: [0, -18]
 });
 
-const destinationIcon = L.divIcon({
-    className: 'customer-destination-marker',
+const destinationHomeIcon = L.divIcon({
+    className: 'customer-home-pin',
     html: `
-    <div style="
-      background: #10b981;
-      border: 2px solid #ffffff;
-      border-radius: 50%;
-      width: 32px;
-      height: 32px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
-    ">
-      <span style="font-size: 15px;">📍</span>
-    </div>
-  `,
+        <div style="
+            background-color: #16a34a;
+            color: #ffffff;
+            border-radius: 50%;
+            width: 32px;
+            height: 32px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 16px;
+            border: 2.5px solid #ffffff;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.45);
+        ">📍</div>
+    `,
     iconSize: [32, 32],
     iconAnchor: [16, 16],
+    popupAnchor: [0, -16]
 });
 
-function FitBoundsHelper({ driverPos, destPos }) {
+function AutoFitLiveLeg({ positions }) {
     const map = useMap();
 
     useEffect(() => {
         map.invalidateSize();
-        if (driverPos && destPos) {
-            const bounds = L.latLngBounds([driverPos, destPos]);
+        if (positions && positions.length === 2) {
+            const bounds = L.latLngBounds(positions);
             map.fitBounds(bounds, { padding: [45, 45], maxZoom: 15 });
-        } else if (destPos) {
-            map.setView(destPos, 15);
+        } else if (positions && positions.length === 1) {
+            map.setView(positions[0], 14);
         }
-    }, [driverPos, destPos, map]);
+    }, [positions, map]);
 
     return null;
 }
 
 export default function CustomerTrackingMap({
-                                                driverLatitude,
-                                                driverLongitude,
-                                                destinationLatitude,
-                                                destinationLongitude,
-                                                address,
-                                            }) {
-    const hasDriver = driverLatitude != null && driverLongitude != null;
-    const hasDest = destinationLatitude != null && destinationLongitude != null;
+    driverLatitude,
+    driverLongitude,
+    destinationLatitude,
+    destinationLongitude,
+    address,
+    onRouteCalculated
+}) {
+    const [roadCoords, setRoadCoords] = useState([]);
 
-    if (!hasDriver || !hasDest) {
+    const hasValidDriver =
+        typeof driverLatitude === 'number' && typeof driverLongitude === 'number';
+    const hasValidDestination =
+        typeof destinationLatitude === 'number' && typeof destinationLongitude === 'number';
+
+    const endpointPositions = useMemo(() => {
+        if (!hasValidDriver || !hasValidDestination) return [];
+        return [
+            [driverLatitude, driverLongitude],
+            [destinationLatitude, destinationLongitude]
+        ];
+    }, [hasValidDriver, hasValidDestination, driverLatitude, driverLongitude, destinationLatitude, destinationLongitude]);
+
+    const endpointKey = JSON.stringify(endpointPositions);
+
+    useEffect(() => {
+        if (endpointPositions.length < 2) {
+            return undefined;
+        }
+
+        let active = true;
+        fetchDrivingRoute(endpointPositions).then((result) => {
+            if (!active) return;
+            setRoadCoords(result.coordinates);
+            if (onRouteCalculated && result.durationMinutes) {
+                onRouteCalculated(result);
+            }
+        });
+
+        return () => {
+            active = false;
+        };
+    }, [endpointKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    if (!hasValidDriver || !hasValidDestination) {
         return null;
     }
 
     const driverPos = [driverLatitude, driverLongitude];
     const destPos = [destinationLatitude, destinationLongitude];
+    const polylinePositions = roadCoords.length > 1 ? roadCoords : [driverPos, destPos];
 
     return (
         <div
             data-testid="customer-tracking-map"
-            className="mx-5 sm:mx-7 mt-5 rounded-xl overflow-hidden border border-slate-800 bg-slate-950"
+            className="mt-4 rounded-xl overflow-hidden border border-slate-800 bg-slate-950"
         >
-            <div className="px-4 py-2.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between">
-        <span className="text-xs font-semibold text-blue-400 flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-blue-400 animate-pulse" />
-          Chauffeur is nu onderweg naar jouw adres
-        </span>
-                <span className="text-[11px] text-slate-400">Live locatie</span>
+            <div className="px-3.5 py-2 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between text-xs">
+                <span className="font-semibold text-emerald-400 flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                    Chauffeur is nu onderweg naar jouw adres
+                </span>
+                <span className="text-slate-400 text-[11px]">Live kaart</span>
             </div>
 
             <div style={{ height: '240px', width: '100%' }}>
                 <MapContainer
-                    center={destPos}
-                    zoom={14}
+                    center={driverPos}
+                    zoom={13}
                     style={{ height: '100%', width: '100%' }}
                     scrollWheelZoom={false}
                 >
@@ -102,22 +140,31 @@ export default function CustomerTrackingMap({
                         url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                     />
 
-                    <FitBoundsHelper driverPos={driverPos} destPos={destPos} />
+                    <AutoFitLiveLeg positions={[driverPos, destPos]} />
 
                     <Polyline
-                        positions={[driverPos, destPos]}
-                        color="#3b82f6"
-                        weight={4}
-                        dashArray="6, 8"
-                        opacity={0.85}
+                        positions={polylinePositions}
+                        pathOptions={{
+                            color: '#3b82f6',
+                            weight: 5,
+                            opacity: 0.9
+                        }}
                     />
 
-                    <Marker position={driverPos} icon={driverIcon}>
-                        <Popup>Bezorger onderweg</Popup>
+                    <Marker position={driverPos} icon={driverVanIcon}>
+                        <Popup>
+                            <strong>Bezorgbus</strong>
+                            <br />
+                            Onderweg naar jouw adres
+                        </Popup>
                     </Marker>
 
-                    <Marker position={destPos} icon={destinationIcon}>
-                        <Popup>{address || 'Jouw bezorgadres'}</Popup>
+                    <Marker position={destPos} icon={destinationHomeIcon}>
+                        <Popup>
+                            <strong>Jouw bezorgadres</strong>
+                            <br />
+                            {address || 'Bestemming'}
+                        </Popup>
                     </Marker>
                 </MapContainer>
             </div>

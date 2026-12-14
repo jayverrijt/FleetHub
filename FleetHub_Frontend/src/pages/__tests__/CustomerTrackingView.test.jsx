@@ -8,19 +8,24 @@ vi.mock('../../services/trackingService', () => ({
 }));
 
 vi.mock('../../components/CustomerTrackingMap', () => ({
-  default: ({ address }) => (
-    <div data-testid="customer-tracking-map">Live Map voor {address}</div>
+  default: ({ address, onRouteCalculated }) => (
+    <div data-testid="customer-tracking-map">
+      Live Map voor {address}
+      {onRouteCalculated && (
+        <button
+          type="button"
+          onClick={() => onRouteCalculated({ durationMinutes: 24, distanceKm: '16.5' })}
+        >
+          Simuleer OSRM route
+        </button>
+      )}
+    </div>
   ),
 }));
 
 describe('CustomerTrackingView', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    Object.assign(navigator, {
-      clipboard: {
-        writeText: vi.fn().mockResolvedValue(undefined),
-      },
-    });
   });
 
   afterEach(() => {
@@ -42,18 +47,22 @@ describe('CustomerTrackingView', () => {
       city: 'Eindhoven',
       status: 'PENDING',
       estimatedArrival: futureEta,
-      completedAt: null,
       stopsRemaining: 1,
-      destinationLatitude: 51.4518,
-      destinationLongitude: 5.4815,
-      driverLatitude: 51.449,
-      driverLongitude: 5.475,
+      driverLatitude: 51.4518,
+      driverLongitude: 5.4815,
+      destinationLatitude: 51.4728,
+      destinationLongitude: 5.6542,
+    });
+
+    Object.assign(navigator, {
+      clipboard: { writeText: vi.fn() },
     });
 
     render(<CustomerTrackingView />);
 
-    const input = screen.getByLabelText('Ordernummer');
-    fireEvent.change(input, { target: { value: 'ORD-1001' } });
+    fireEvent.change(screen.getByPlaceholderText(/Voer je ordernummer in/i), {
+      target: { value: 'ORD-1001' },
+    });
     fireEvent.click(screen.getByRole('button', { name: 'Zoek pakket' }));
 
     await waitFor(() => {
@@ -63,11 +72,15 @@ describe('CustomerTrackingView', () => {
       expect(screen.getByTestId('customer-tracking-map')).toBeDefined();
     });
 
+    // Controleer OSRM-rijtijd update (ca. 24 min.)
+    fireEvent.click(screen.getByText('Simuleer OSRM route'));
+    expect(screen.getByText(/ca\.\s*24\s*min\./i)).toBeDefined();
+
+    // Kopieer link
     fireEvent.click(screen.getByRole('button', { name: 'Kopieer link' }));
-    await waitFor(() => {
-      expect(navigator.clipboard.writeText).toHaveBeenCalled();
-      expect(screen.getByText('Link gekopieerd')).toBeDefined();
-    });
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+      expect.stringContaining('/?track=ORD-1001')
+    );
   });
 
   it('verbergt de live kaart wanneer er nog tussenstops zijn en toont tussenstop-teller', async () => {
@@ -79,12 +92,11 @@ describe('CustomerTrackingView', () => {
       city: 'Helmond',
       status: 'PENDING',
       estimatedArrival: futureEta,
-      completedAt: null,
       stopsRemaining: 3,
-      destinationLatitude: 51.4886,
-      destinationLongitude: 5.6552,
       driverLatitude: null,
       driverLongitude: null,
+      destinationLatitude: 51.47,
+      destinationLongitude: 5.65,
     });
 
     render(<CustomerTrackingView initialOrderNumber="ORD-1003" />);
@@ -99,6 +111,7 @@ describe('CustomerTrackingView', () => {
   it('verbergt de kaart automatisch na polling wanneer bezorging is voltooid (DELIVERED)', async () => {
     vi.useFakeTimers();
 
+    const futureEta = new Date(Date.now() + 15 * 60000).toISOString();
     trackingService.fetchTrackingInfo
       .mockResolvedValueOnce({
         orderNumber: 'ORD-1001',
@@ -106,13 +119,12 @@ describe('CustomerTrackingView', () => {
         address: 'Rachelsmolen 1',
         city: 'Eindhoven',
         status: 'PENDING',
-        estimatedArrival: new Date(Date.now() + 15 * 60000).toISOString(),
-        completedAt: null,
+        estimatedArrival: futureEta,
         stopsRemaining: 1,
+        driverLatitude: 51.45,
+        driverLongitude: 5.48,
         destinationLatitude: 51.4518,
         destinationLongitude: 5.4815,
-        driverLatitude: 51.449,
-        driverLongitude: 5.475,
       })
       .mockResolvedValueOnce({
         orderNumber: 'ORD-1001',
@@ -120,42 +132,34 @@ describe('CustomerTrackingView', () => {
         address: 'Rachelsmolen 1',
         city: 'Eindhoven',
         status: 'DELIVERED',
-        estimatedArrival: null,
         completedAt: new Date().toISOString(),
         stopsRemaining: 0,
-        destinationLatitude: 51.4518,
-        destinationLongitude: 5.4815,
-        driverLatitude: null,
-        driverLongitude: null,
       });
 
     render(<CustomerTrackingView initialOrderNumber="ORD-1001" />);
 
     await act(async () => {
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(50);
     });
 
     expect(screen.getByTestId('customer-tracking-map')).toBeDefined();
 
     // Spoel 5 seconden vooruit voor de live status-poll
     await act(async () => {
-      vi.advanceTimersByTime(5000);
-      await Promise.resolve();
+      await vi.advanceTimersByTimeAsync(5000);
     });
 
     expect(screen.queryByTestId('customer-tracking-map')).toBeNull();
-    expect(screen.getAllByText('Bezorgd').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Je pakket is succesvol afgeleverd/i)).toBeDefined();
   });
 
   it('toont FAILED_NOT_HOME status correct zonder ETA-banner of live kaart', async () => {
     trackingService.fetchTrackingInfo.mockResolvedValueOnce({
       orderNumber: 'ORD-1004',
-      recipientName: 'Piet Bakker',
-      address: 'Markt 5',
+      recipientName: 'Piet',
+      address: 'Kerkstraat 1',
       city: 'Eindhoven',
       status: 'FAILED_NOT_HOME',
-      estimatedArrival: null,
-      completedAt: new Date().toISOString(),
       stopsRemaining: 0,
     });
 
@@ -169,9 +173,7 @@ describe('CustomerTrackingView', () => {
   });
 
   it('toont een foutmelding wanneer het ordernummer niet bestaat', async () => {
-    trackingService.fetchTrackingInfo.mockRejectedValueOnce(
-      new Error('Order with number ORD-9999 not found')
-    );
+    trackingService.fetchTrackingInfo.mockRejectedValueOnce(new Error('Zending niet gevonden'));
 
     render(<CustomerTrackingView initialOrderNumber="ORD-9999" />);
 

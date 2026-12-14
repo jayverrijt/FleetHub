@@ -12,14 +12,14 @@ export default function RouteView({ currentUser }) {
     const [activeStop, setActiveStop] = useState(null);
     const [isTripStarted, setIsTripStarted] = useState(false);
     const [loading, setLoading] = useState(true);
+    const [liveRouteInfo, setLiveRouteInfo] = useState({ durationMinutes: null, distanceKm: null });
 
     const driverId = currentUser?.userId || currentUser?.id || 1;
     const driverName = currentUser?.fullName || 'Jan de Vries';
 
-    // Controleer of de geselecteerde route al IN_PROGRESS is
     const isRouteInProgress = selectedRoute?.status === 'IN_PROGRESS';
 
-    // Live GPS Status
+    // Live GPS Status & huidige positie van de chauffeur
     const { isConnected, lastPosition, geoError } = useDriverLocationBroadcaster(isTripStarted);
 
     useEffect(() => {
@@ -65,6 +65,7 @@ export default function RouteView({ currentUser }) {
         setIsTripStarted(true);
         const nextPending = stops.find((s) => s.status === 'PENDING') || stops[0];
         if (nextPending) {
+            setLiveRouteInfo({ durationMinutes: null, distanceKm: null });
             setActiveStop(nextPending);
             setCurrentScreen('DELIVERY');
         }
@@ -84,6 +85,7 @@ export default function RouteView({ currentUser }) {
 
             const nextPending = updated.find((s) => s.status === 'PENDING' && s.id !== activeStop.id);
             if (nextPending) {
+                setLiveRouteInfo({ durationMinutes: null, distanceKm: null });
                 setActiveStop(nextPending);
             } else {
                 alert('Gefeliciteerd! Alle stops van deze route zijn voltooid.');
@@ -99,8 +101,23 @@ export default function RouteView({ currentUser }) {
             alert('Start of hervat eerst de rit via de knop onderaan om stops te openen.');
             return;
         }
+        setLiveRouteInfo({ durationMinutes: null, distanceKm: null });
         setActiveStop(stop);
         setCurrentScreen('DELIVERY');
+    };
+
+    const handleStartNavigation = (stop) => {
+        if (!stop) return;
+        const destination = encodeURIComponent(`${stop.address}, ${stop.city}`);
+        const originParam =
+            lastPosition?.latitude && lastPosition?.longitude
+                ? `&origin=${lastPosition.latitude},${lastPosition.longitude}`
+                : '';
+        window.open(
+            `https://www.google.com/maps/dir/?api=1${originParam}&destination=${destination}&travelmode=driving`,
+            '_blank',
+            'noopener,noreferrer'
+        );
     };
 
     const getStatusBadgeClass = (status) => {
@@ -203,7 +220,6 @@ export default function RouteView({ currentUser }) {
                             ← Kies een andere route
                         </button>
 
-                        {/* Toggle Knop */}
                         <div className="flex bg-slate-950 p-1 rounded-lg border border-slate-800">
                             <button
                                 type="button"
@@ -225,7 +241,6 @@ export default function RouteView({ currentUser }) {
                             </button>
                         </div>
 
-                        {/* Ritstatus Banner */}
                         <div className={`p-2.5 rounded-lg text-xs text-center border font-medium ${
                             isTripStarted
                                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
@@ -278,7 +293,8 @@ export default function RouteView({ currentUser }) {
                             <div className="h-80 rounded-xl overflow-hidden border border-slate-800">
                                 <RouteMap
                                     stops={stops}
-                                    activeStop={activeStop}
+                                    driverLocation={lastPosition}
+                                    minHeight="320px"
                                     onSelectStop={(stop) => {
                                         if (isTripStarted) {
                                             setActiveStop(stop);
@@ -290,7 +306,6 @@ export default function RouteView({ currentUser }) {
                         )}
                     </main>
 
-                    {/* Vaste Footerknop */}
                     <footer className="p-3 bg-slate-950 border-t border-slate-800">
                         {!isTripStarted ? (
                             <button
@@ -317,20 +332,20 @@ export default function RouteView({ currentUser }) {
                 </>
             )}
 
-            {/* 3. INDIVIDUEEL STOP SCHERM */}
+            {/* 3. INDIVIDUEEL STOP SCHERM (Live locatie chauffeur -> Huidige bestemming, nooit vorige klant) */}
             {currentScreen === 'DELIVERY' && activeStop && (
-                <main className="flex-1 p-4 flex flex-col justify-between">
-                    <div>
+                <main className="flex-1 p-4 flex flex-col gap-3 justify-between">
+                    <div className="flex flex-col gap-3">
                         <button
                             type="button"
                             onClick={() => setCurrentScreen('STOPS')}
-                            className="text-xs text-slate-400 hover:text-white mb-3 inline-block transition-colors"
+                            className="self-start text-xs text-slate-400 hover:text-white inline-block transition-colors"
                         >
                             ← Terug naar overzicht
                         </button>
 
-                        <div className="bg-slate-950 border border-slate-800 rounded-2xl p-5 mb-4">
-                            <div className="flex justify-between items-center mb-3">
+                        <div className="bg-slate-950 border border-slate-800 rounded-2xl p-4">
+                            <div className="flex justify-between items-center mb-2">
                                 <span className="text-xs font-bold text-blue-400 bg-blue-500/10 px-2.5 py-1 rounded-md border border-blue-500/20">
                                     Stop #{activeStop.sequenceOrder}
                                 </span>
@@ -340,21 +355,71 @@ export default function RouteView({ currentUser }) {
                             </div>
 
                             <h2 className="text-lg font-bold text-white mb-0.5">{activeStop.recipientName}</h2>
-                            <p className="text-xs text-slate-400 mb-4">Order: {activeStop.orderNumber}</p>
+                            <p className="text-xs text-slate-400 mb-3">Order: {activeStop.orderNumber}</p>
 
-                            <div className="border-t border-slate-800 pt-3 space-y-1">
-                                <p className="text-xs text-slate-300">
+                            <div className="border-t border-slate-800 pt-2.5 space-y-1 text-xs text-slate-300">
+                                <p>
                                     <span className="text-slate-500 font-medium">Adres:</span> {activeStop.address}
                                 </p>
-                                <p className="text-xs text-slate-300">
+                                <p>
                                     <span className="text-slate-500 font-medium">Stad:</span> {activeStop.city}
                                 </p>
+                            </div>
+
+                            <div className="mt-3 pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
+                                <div>
+                                    <span className="block text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                                        Geschatte reistijd
+                                    </span>
+                                    <span className="text-sm font-bold text-emerald-400">
+                                        {liveRouteInfo.durationMinutes
+                                            ? `~${liveRouteInfo.durationMinutes} min`
+                                            : lastPosition
+                                                ? 'Route berekenen...'
+                                                : 'Wachten op GPS'}
+                                        {liveRouteInfo.distanceKm && (
+                                            <span className="text-xs font-normal text-slate-400 ml-1">
+                                                ({liveRouteInfo.distanceKm} km)
+                                            </span>
+                                        )}
+                                    </span>
+                                </div>
+
+                                <button
+                                    type="button"
+                                    onClick={() => handleStartNavigation(activeStop)}
+                                    className="bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2 px-3 rounded-lg text-xs transition-colors"
+                                >
+                                    Start Navigatie ↗
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* Kaart in de vrije ruimte: Echte wegroute vanaf live GPS chauffeur -> Bestemming */}
+                        <div className="rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 flex flex-col">
+                            <div className="px-3 py-1.5 bg-slate-950 border-b border-slate-800 flex justify-between items-center text-[11px] text-slate-400">
+                                <span>
+                                    {lastPosition
+                                        ? `Jouw locatie → Stop #${activeStop.sequenceOrder}`
+                                        : `Bestemming: Stop #${activeStop.sequenceOrder}`}
+                                </span>
+                                <span className="text-sky-400 font-medium">
+                                    {lastPosition ? 'GPS gekoppeld' : 'Wachten op GPS...'}
+                                </span>
+                            </div>
+                            <div className="w-full h-[240px]">
+                                <RouteMap
+                                    stops={[activeStop]}
+                                    driverLocation={lastPosition}
+                                    onRouteCalculated={setLiveRouteInfo}
+                                    minHeight="240px"
+                                />
                             </div>
                         </div>
                     </div>
 
                     {activeStop.status === 'PENDING' ? (
-                        <div className="flex gap-3">
+                        <div className="flex gap-3 pt-1">
                             <button
                                 type="button"
                                 onClick={() => handleStatusChange('DELIVERED')}

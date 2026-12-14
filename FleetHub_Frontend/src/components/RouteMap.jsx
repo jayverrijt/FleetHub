@@ -1,13 +1,15 @@
-import { useEffect } from 'react';
+import { useEffect, useState, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
+import { fetchDrivingRoute } from '../services/routingService';
 
 const customPinIcon = (sequence, status) => {
-    const color = status === 'DELIVERED'
-        ? '#16a34a'
-        : status === 'FAILED_NOT_HOME'
-            ? '#dc2626'
-            : '#2563eb';
+    const color =
+        status === 'DELIVERED'
+            ? '#16a34a'
+            : status === 'FAILED_NOT_HOME'
+                ? '#dc2626'
+                : '#2563eb';
 
     return L.divIcon({
         className: 'custom-pin',
@@ -16,6 +18,20 @@ const customPinIcon = (sequence, status) => {
         iconAnchor: [14, 14]
     });
 };
+
+const driverVanIcon = (heading = 0) =>
+    L.divIcon({
+        className: 'driver-live-pin',
+        html: `
+            <div style="transform: rotate(${heading}deg); transition: transform 0.3s ease-out; display: flex; align-items: center; justify-content: center;">
+                <div style="background-color: #0ea5e9; color: #ffffff; border-radius: 50%; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; font-size: 16px; border: 2.5px solid #ffffff; box-shadow: 0 0 0 4px rgba(14, 165, 233, 0.3), 0 4px 10px rgba(0,0,0,0.5);">
+                    🚐
+                </div>
+            </div>
+        `,
+        iconSize: [34, 34],
+        iconAnchor: [17, 17]
+    });
 
 function AutoFitRoute({ positions }) {
     const map = useMap();
@@ -28,7 +44,7 @@ function AutoFitRoute({ positions }) {
                 map.setView(positions[0], 14);
             } else {
                 const bounds = L.latLngBounds(positions);
-                map.fitBounds(bounds, { padding: [50, 50] });
+                map.fitBounds(bounds, { padding: [45, 45] });
             }
         }
     }, [positions, map]);
@@ -36,18 +52,68 @@ function AutoFitRoute({ positions }) {
     return null;
 }
 
-export default function RouteMap({ stops = [], onSelectStop }) {
-    const validSortedStops = [...stops]
-        .filter((s) => s.latitude && s.longitude)
-        .sort((a, b) => a.sequenceOrder - b.sequenceOrder);
+export default function RouteMap({
+                                     stops = [],
+                                     driverLocation = null,
+                                     onSelectStop,
+                                     onRouteCalculated,
+                                     minHeight = '350px'
+                                 }) {
+    const [roadPolyline, setRoadPolyline] = useState([]);
 
-    const positions = validSortedStops.map((s) => [s.latitude, s.longitude]);
-    const centerPosition = positions.length > 0 ? positions[0] : [51.4416, 5.4697];
+    const validSortedStops = useMemo(
+        () =>
+            [...stops]
+                .filter((s) => s.latitude && s.longitude)
+                .sort((a, b) => (a.sequenceOrder ?? 0) - (b.sequenceOrder ?? 0)),
+        [stops]
+    );
+
+    const driverCoords = useMemo(() => {
+        if (
+            driverLocation &&
+            typeof driverLocation.latitude === 'number' &&
+            typeof driverLocation.longitude === 'number'
+        ) {
+            return [driverLocation.latitude, driverLocation.longitude];
+        }
+        return null;
+    }, [driverLocation]);
+
+    const waypoints = useMemo(() => {
+        const stopPoints = validSortedStops.map((s) => [s.latitude, s.longitude]);
+        return driverCoords ? [driverCoords, ...stopPoints] : stopPoints;
+    }, [driverCoords, validSortedStops]);
+
+    const waypointsKey = JSON.stringify(waypoints);
+
+    useEffect(() => {
+        if (waypoints.length < 2) {
+            return undefined;
+        }
+
+        let active = true;
+        fetchDrivingRoute(waypoints).then((result) => {
+            if (!active) return;
+            setRoadPolyline(result.coordinates);
+            if (onRouteCalculated) {
+                onRouteCalculated(result);
+            }
+        });
+
+        return () => {
+            active = false;
+        };
+    }, [waypointsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    const activePolyline = waypoints.length >= 2 ? roadPolyline : [];
+    const boundsPositions = activePolyline.length > 0 ? activePolyline : waypoints;
+    const defaultCenter = boundsPositions.length > 0 ? boundsPositions[0] : [51.4416, 5.4697];
 
     return (
-        <div className="map-container" style={{ height: '100%', width: '100%', minHeight: '350px' }}>
+        <div style={{ height: minHeight, width: '100%', minHeight }}>
             <MapContainer
-                center={centerPosition}
+                center={defaultCenter}
                 zoom={12}
                 style={{ height: '100%', width: '100%' }}
                 scrollWheelZoom={true}
@@ -57,42 +123,60 @@ export default function RouteMap({ stops = [], onSelectStop }) {
                     url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                 />
 
-                {positions.length > 0 && <AutoFitRoute positions={positions} />}
+                <AutoFitRoute positions={boundsPositions} />
 
-                {positions.length > 1 && (
+                {activePolyline.length > 1 && (
                     <Polyline
-                        positions={positions}
-                        color="#3b82f6"
-                        weight={4}
-                        dashArray="6, 8"
-                        opacity={0.85}
+                        positions={activePolyline}
+                        pathOptions={{
+                            color: '#3b82f6',
+                            weight: 5,
+                            opacity: 0.9
+                        }}
                     />
                 )}
 
-                {validSortedStops.map((stop) => (
+                {driverCoords && (
+                    <Marker
+                        position={driverCoords}
+                        icon={driverVanIcon(driverLocation.heading || 0)}
+                    >
+                        <Popup>
+                            <div style={{ color: '#0f172a', fontSize: '12px' }}>
+                                <strong>Jouw live locatie</strong>
+                                <div style={{ color: '#475569' }}>
+                                    Snelheid: {Math.round((driverLocation.speed || 0) * 3.6)} km/u
+                                </div>
+                            </div>
+                        </Popup>
+                    </Marker>
+                )}
+
+                {validSortedStops.map((stop, idx) => (
                     <Marker
                         key={stop.id}
                         position={[stop.latitude, stop.longitude]}
-                        icon={customPinIcon(stop.sequenceOrder, stop.status)}
+                        icon={customPinIcon(stop.sequenceOrder ?? idx + 1, stop.status)}
                         eventHandlers={{
-                            click: () => onSelectStop && onSelectStop(stop)
+                            click: () => {
+                                if (onSelectStop) {
+                                    onSelectStop(stop);
+                                }
+                            }
                         }}
                     >
                         <Popup>
-                            <strong>Stop #{stop.sequenceOrder}: {stop.recipientName}</strong><br />
-                            {stop.address}, {stop.city}<br />
-                            <span style={{
-                                display: 'inline-block',
-                                marginTop: '4px',
-                                padding: '2px 6px',
-                                borderRadius: '4px',
-                                fontSize: '11px',
-                                fontWeight: 600,
-                                color: '#fff',
-                                backgroundColor: stop.status === 'DELIVERED' ? '#16a34a' : stop.status === 'FAILED_NOT_HOME' ? '#dc2626' : '#2563eb'
-                            }}>
-                                {stop.status}
-                            </span>
+                            <div style={{ color: '#0f172a', fontSize: '12px', lineHeight: '1.4' }}>
+                                <strong>
+                                    Stop #{stop.sequenceOrder ?? idx + 1}: {stop.recipientName}
+                                </strong>
+                                <div>
+                                    {stop.address}, {stop.city}
+                                </div>
+                                <div style={{ marginTop: '4px', fontWeight: 600 }}>
+                                    Status: {stop.status}
+                                </div>
+                            </div>
                         </Popup>
                     </Marker>
                 ))}
