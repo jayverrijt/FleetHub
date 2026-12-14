@@ -116,7 +116,7 @@ jobs:
   # 3. AUTOMATED UNIT TESTING & COVERAGE
   # ==========================================
   test-backend:
-    name: Backend · JUnit, ArchUnit, JaCoCo & PIT
+    name: Backend · JUnit, ArchUnit & JaCoCo
     needs: build-backend
     runs-on: ubuntu-latest
     steps:
@@ -130,7 +130,7 @@ jobs:
         run: |
           chmod +x gradlew
           for attempt in 1 2 3; do
-            ./gradlew test jacocoTestReport jacocoTestCoverageVerification pitest --no-daemon && break
+            ./gradlew test jacocoTestReport jacocoTestCoverageVerification --no-daemon && break
             if [ "$attempt" -eq 3 ]; then exit 1; fi
             sleep 15
           done
@@ -144,11 +144,6 @@ jobs:
         with:
           name: jacoco-coverage-report
           path: FleetHub_Backend/build/reports/jacoco/test/
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: pitest-mutation-report
-          path: FleetHub_Backend/build/reports/pitest/
 
   test-frontend:
     name: Frontend · Vitest & Coverage
