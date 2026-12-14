@@ -4,7 +4,7 @@ set -e
 
 # Configuratie
 SONAR_HOST="http://10.69.0.48:9000"
-SONAR_TOKEN="${SONAR_TOKEN:-sqp_97d14bb5922794133842555cb370f20475d3f7a2}"
+SONAR_TOKEN="${SONAR_TOKEN:-sqp_285bf70bf37729b05cad9457077e7e32696f2e20}"
 PROJECT_KEY="fleethub"
 
 # Zorg dat we altijd in de hoofdmap van het project staan

@@ -48,9 +48,9 @@
         
             
             <div class='fl pad1y space-right2'>
-                <span class="strong">93.75% </span>
+                <span class="strong">88.23% </span>
                 <span class="quiet">Functions</span>
-                <span class='fraction'>15/16</span>
+                <span class='fraction'>15/17</span>
             </div>
         
             
@@ -449,8 +449,7 @@
 <a name='L373'></a><a href='#L373'>373</a>
 <a name='L374'></a><a href='#L374'>374</a>
 <a name='L375'></a><a href='#L375'>375</a>
-<a name='L376'></a><a href='#L376'>376</a>
-<a name='L377'></a><a href='#L377'>377</a></td><td class="line-coverage quiet"><span class="cline-any cline-neutral">&nbsp;</span>
+<a name='L376'></a><a href='#L376'>376</a></td><td class="line-coverage quiet"><span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
@@ -825,7 +824,6 @@
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span>
-<span class="cline-any cline-neutral">&nbsp;</span>
 <span class="cline-any cline-neutral">&nbsp;</span></td><td class="text"><pre class="prettyprint lang-js">import { useState, useEffect, useCallback } from 'react';
 import { fetchTrackingInfo } from '../services/trackingService';
 import CustomerTrackingMap from '../components/CustomerTrackingMap';
@@ -889,7 +887,7 @@ export default function CustomerTrackingView({ initialOrderNumber = '' }) {
         if (!initialOrderNumber) return undefined;
         const timer = setTimeout(() =&gt; {
             setOrderInput(initialOrderNumber);
-            loadOrder(initialOrderNumber);
+            void loadOrder(initialOrderNumber);
         }, 0);
         return () =&gt; clearTimeout(timer);
     }, [initialOrderNumber, loadOrder]);
@@ -902,7 +900,7 @@ export default function CustomerTrackingView({ initialOrderNumber = '' }) {
 &nbsp;
         const interval = setInterval(() =&gt; {
             setNowMs(Date.now());
-            loadOrder(trackingData.orderNumber, true);
+            void loadOrder(trackingData.orderNumber, true);
         }, 5000);
 &nbsp;
         return () =&gt; clearInterval(interval);
@@ -910,14 +908,14 @@ export default function CustomerTrackingView({ initialOrderNumber = '' }) {
 &nbsp;
     const handleSearchSubmit = (e) =&gt; {
         e.preventDefault();
-        loadOrder(orderInput);
+        void loadOrder(orderInput);
     };
 &nbsp;
     const handleCopyShareLink = () =&gt; {
         <span class="missing-if-branch" title="if path not taken" >I</span>if (!trackingData?.orderNumber) <span class="cstat-no" title="statement not covered" >return;</span>
         const shareUrl = `${window.location.origin}/?track=${encodeURIComponent(trackingData.orderNumber)}`;
         <span class="missing-if-branch" title="else path not taken" >E</span>if (navigator.clipboard?.writeText) {
-            navigator.clipboard.writeText(shareUrl);
+            void navigator.clipboard.writeText(shareUrl)?.<span class="fstat-no" title="function not covered" >catch?.(() =&gt; {</span>});
         }
         setCopied(true);
 <span class="fstat-no" title="function not covered" >        setTimeout(() =&gt; <span class="cstat-no" title="statement not covered" >s</span>etCopied(false), 2</span>500);
@@ -953,8 +951,8 @@ export default function CustomerTrackingView({ initialOrderNumber = '' }) {
         showLiveMap &amp;&amp; liveRouteMinutes !== null
             ? liveRouteMinutes
             : backendEtaDate &amp;&amp; !Number.isNaN(backendEtaDate.getTime())
-              ? Math.max(1, Math.round((backendEtaDate.getTime() - nowMs) / 60000))
-              : null;
+                ? Math.max(1, Math.round((backendEtaDate.getTime() - nowMs) / 60000))
+                : null;
 &nbsp;
     const etaWindowStart =
         effectiveArrivalDate &amp;&amp; !Number.isNaN(effectiveArrivalDate.getTime())
@@ -1047,15 +1045,15 @@ export default function CustomerTrackingView({ initialOrderNumber = '' }) {
                                 isDelivered
                                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                                     : isFailed
-                                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                                      : 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+                                        ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                        : 'bg-blue-500/15 text-blue-300 border-blue-500/30'
                             }`}
                         &gt;
                             {isDelivered
                                 ? '● Bezorgd'
                                 : isFailed
-                                  ? '● Niet thuis — nieuwe poging volgt'
-                                  : '● Chauffeur is onderweg'}
+                                    ? '● Niet thuis — nieuwe poging volgt'
+                                    : '● Chauffeur is onderweg'}
                         &lt;/span&gt;
                     &lt;/div&gt;
 &nbsp;
@@ -1164,8 +1162,8 @@ export default function CustomerTrackingView({ initialOrderNumber = '' }) {
                                     isDelivered
                                         ? 'bg-emerald-600 text-white'
                                         : isFailed
-                                          ? 'bg-rose-600 text-white'
-                                          : 'bg-slate-800 text-slate-400'
+                                            ? 'bg-rose-600 text-white'
+                                            : 'bg-slate-800 text-slate-400'
                                 }`}
                             &gt;
                                 {isDelivered ? '✓' : isFailed ? '!' : '3'}
@@ -1201,15 +1199,14 @@ export default function CustomerTrackingView({ initialOrderNumber = '' }) {
             )}
         &lt;/div&gt;
     );
-}
-&nbsp;</pre></td></tr></table></pre>
+}</pre></td></tr></table></pre>
 
                 <div class='push'></div><!-- for sticky footer -->
             </div><!-- /wrapper -->
             <div class='footer quiet pad2 space-top1 center small'>
                 Code coverage generated by
                 <a href="https://istanbul.js.org/" target="_blank" rel="noopener noreferrer">istanbul</a>
-                at 2026-12-11T13:22:00.086Z
+                at 2026-12-14T10:47:14.917Z
             </div>
         <script src="../../prettify.js"></script>
         <script>

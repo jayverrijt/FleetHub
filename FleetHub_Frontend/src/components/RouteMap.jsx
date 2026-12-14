@@ -2,6 +2,7 @@ import { useEffect, useState, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { fetchDrivingRoute } from '../services/routingService';
+import { createDriverVanIcon, fitMapToPositions } from '../utils/mapHelpers';
 
 const customPinIcon = (sequence, status) => {
     const color =
@@ -19,34 +20,11 @@ const customPinIcon = (sequence, status) => {
     });
 };
 
-const driverVanIcon = (heading = 0) =>
-    L.divIcon({
-        className: 'driver-live-pin',
-        html: `
-            <div style="transform: rotate(${heading}deg); transition: transform 0.3s ease-out; display: flex; align-items: center; justify-content: center;">
-                <div style="background-color: #0ea5e9; color: #ffffff; border-radius: 50%; width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; font-size: 16px; border: 2.5px solid #ffffff; box-shadow: 0 0 0 4px rgba(14, 165, 233, 0.3), 0 4px 10px rgba(0,0,0,0.5);">
-                    🚐
-                </div>
-            </div>
-        `,
-        iconSize: [34, 34],
-        iconAnchor: [17, 17]
-    });
-
 function AutoFitRoute({ positions }) {
     const map = useMap();
 
     useEffect(() => {
-        map.invalidateSize();
-
-        if (positions && positions.length > 0) {
-            if (positions.length === 1) {
-                map.setView(positions[0], 14);
-            } else {
-                const bounds = L.latLngBounds(positions);
-                map.fitBounds(bounds, { padding: [45, 45] });
-            }
-        }
+        fitMapToPositions(map, positions, 16);
     }, [positions, map]);
 
     return null;
@@ -93,13 +71,15 @@ export default function RouteMap({
         }
 
         let active = true;
-        fetchDrivingRoute(waypoints).then((result) => {
-            if (!active) return;
-            setRoadPolyline(result.coordinates);
-            if (onRouteCalculated) {
-                onRouteCalculated(result);
-            }
-        });
+        void fetchDrivingRoute(waypoints)
+            .then((result) => {
+                if (!active) return;
+                setRoadPolyline(result.coordinates);
+                if (onRouteCalculated) {
+                    onRouteCalculated(result);
+                }
+            })
+            .catch(() => {});
 
         return () => {
             active = false;
@@ -139,7 +119,7 @@ export default function RouteMap({
                 {driverCoords && (
                     <Marker
                         position={driverCoords}
-                        icon={driverVanIcon(driverLocation.heading || 0)}
+                        icon={createDriverVanIcon(driverLocation.heading || 0, true)}
                     >
                         <Popup>
                             <div style={{ color: '#0f172a', fontSize: '12px' }}>

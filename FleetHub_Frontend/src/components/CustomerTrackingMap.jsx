@@ -2,28 +2,7 @@ import { useEffect, useState, useMemo } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { fetchDrivingRoute } from '../services/routingService';
-
-const driverVanIcon = L.divIcon({
-    className: 'customer-driver-pin',
-    html: `
-        <div style="
-            background-color: #2563eb;
-            color: #ffffff;
-            border-radius: 50%;
-            width: 36px;
-            height: 36px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 18px;
-            border: 3px solid #ffffff;
-            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.55);
-        ">🚐</div>
-    `,
-    iconSize: [36, 36],
-    iconAnchor: [18, 18],
-    popupAnchor: [0, -18]
-});
+import { createDriverVanIcon, fitMapToPositions } from '../utils/mapHelpers';
 
 const destinationHomeIcon = L.divIcon({
     className: 'customer-home-pin',
@@ -51,26 +30,20 @@ function AutoFitLiveLeg({ positions }) {
     const map = useMap();
 
     useEffect(() => {
-        map.invalidateSize();
-        if (positions && positions.length === 2) {
-            const bounds = L.latLngBounds(positions);
-            map.fitBounds(bounds, { padding: [45, 45], maxZoom: 15 });
-        } else if (positions && positions.length === 1) {
-            map.setView(positions[0], 14);
-        }
+        fitMapToPositions(map, positions, 15);
     }, [positions, map]);
 
     return null;
 }
 
 export default function CustomerTrackingMap({
-    driverLatitude,
-    driverLongitude,
-    destinationLatitude,
-    destinationLongitude,
-    address,
-    onRouteCalculated
-}) {
+                                                driverLatitude,
+                                                driverLongitude,
+                                                destinationLatitude,
+                                                destinationLongitude,
+                                                address,
+                                                onRouteCalculated
+                                            }) {
     const [roadCoords, setRoadCoords] = useState([]);
 
     const hasValidDriver =
@@ -94,13 +67,15 @@ export default function CustomerTrackingMap({
         }
 
         let active = true;
-        fetchDrivingRoute(endpointPositions).then((result) => {
-            if (!active) return;
-            setRoadCoords(result.coordinates);
-            if (onRouteCalculated && result.durationMinutes) {
-                onRouteCalculated(result);
-            }
-        });
+        void fetchDrivingRoute(endpointPositions)
+            .then((result) => {
+                if (!active) return;
+                setRoadCoords(result.coordinates);
+                if (onRouteCalculated && result.durationMinutes) {
+                    onRouteCalculated(result);
+                }
+            })
+            .catch(() => {});
 
         return () => {
             active = false;
@@ -151,7 +126,7 @@ export default function CustomerTrackingMap({
                         }}
                     />
 
-                    <Marker position={driverPos} icon={driverVanIcon}>
+                    <Marker position={driverPos} icon={createDriverVanIcon(0, false)}>
                         <Popup>
                             <strong>Bezorgbus</strong>
                             <br />

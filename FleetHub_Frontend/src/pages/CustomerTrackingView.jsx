@@ -61,7 +61,7 @@ export default function CustomerTrackingView({ initialOrderNumber = '' }) {
         if (!initialOrderNumber) return undefined;
         const timer = setTimeout(() => {
             setOrderInput(initialOrderNumber);
-            loadOrder(initialOrderNumber);
+            void loadOrder(initialOrderNumber);
         }, 0);
         return () => clearTimeout(timer);
     }, [initialOrderNumber, loadOrder]);
@@ -74,7 +74,7 @@ export default function CustomerTrackingView({ initialOrderNumber = '' }) {
 
         const interval = setInterval(() => {
             setNowMs(Date.now());
-            loadOrder(trackingData.orderNumber, true);
+            void loadOrder(trackingData.orderNumber, true);
         }, 5000);
 
         return () => clearInterval(interval);
@@ -82,14 +82,14 @@ export default function CustomerTrackingView({ initialOrderNumber = '' }) {
 
     const handleSearchSubmit = (e) => {
         e.preventDefault();
-        loadOrder(orderInput);
+        void loadOrder(orderInput);
     };
 
     const handleCopyShareLink = () => {
         if (!trackingData?.orderNumber) return;
         const shareUrl = `${window.location.origin}/?track=${encodeURIComponent(trackingData.orderNumber)}`;
         if (navigator.clipboard?.writeText) {
-            navigator.clipboard.writeText(shareUrl);
+            void navigator.clipboard.writeText(shareUrl)?.catch?.(() => {});
         }
         setCopied(true);
         setTimeout(() => setCopied(false), 2500);
@@ -125,8 +125,8 @@ export default function CustomerTrackingView({ initialOrderNumber = '' }) {
         showLiveMap && liveRouteMinutes !== null
             ? liveRouteMinutes
             : backendEtaDate && !Number.isNaN(backendEtaDate.getTime())
-              ? Math.max(1, Math.round((backendEtaDate.getTime() - nowMs) / 60000))
-              : null;
+                ? Math.max(1, Math.round((backendEtaDate.getTime() - nowMs) / 60000))
+                : null;
 
     const etaWindowStart =
         effectiveArrivalDate && !Number.isNaN(effectiveArrivalDate.getTime())
@@ -219,15 +219,15 @@ export default function CustomerTrackingView({ initialOrderNumber = '' }) {
                                 isDelivered
                                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                                     : isFailed
-                                      ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
-                                      : 'bg-blue-500/15 text-blue-300 border-blue-500/30'
+                                        ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                                        : 'bg-blue-500/15 text-blue-300 border-blue-500/30'
                             }`}
                         >
                             {isDelivered
                                 ? '● Bezorgd'
                                 : isFailed
-                                  ? '● Niet thuis — nieuwe poging volgt'
-                                  : '● Chauffeur is onderweg'}
+                                    ? '● Niet thuis — nieuwe poging volgt'
+                                    : '● Chauffeur is onderweg'}
                         </span>
                     </div>
 
@@ -336,8 +336,8 @@ export default function CustomerTrackingView({ initialOrderNumber = '' }) {
                                     isDelivered
                                         ? 'bg-emerald-600 text-white'
                                         : isFailed
-                                          ? 'bg-rose-600 text-white'
-                                          : 'bg-slate-800 text-slate-400'
+                                            ? 'bg-rose-600 text-white'
+                                            : 'bg-slate-800 text-slate-400'
                                 }`}
                             >
                                 {isDelivered ? '✓' : isFailed ? '!' : '3'}
