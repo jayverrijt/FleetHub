@@ -6,8 +6,15 @@ describe('routingService Unit Tests (OSRM Driving Route)', () => {
     vi.restoreAllMocks();
   });
 
-  it('retourneert lege resultaatwaarden zonder fetch-call bij minder dan 2 geldige waypoints', async () => {
+  it('retourneert lege resultaatwaarden zonder fetch-call bij ongeldige of < 2 waypoints (regel 6)', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    const invalidResult = await fetchDrivingRoute(null);
+    expect(invalidResult).toEqual({
+      coordinates: [],
+      durationMinutes: null,
+      distanceKm: null,
+    });
 
     const singleResult = await fetchDrivingRoute([[51.4416, 5.4697]]);
     expect(singleResult).toEqual({
@@ -24,8 +31,8 @@ describe('routingService Unit Tests (OSRM Driving Route)', () => {
       json: async () => ({
         routes: [
           {
-            duration: 540, // 9 minuten
-            distance: 4320, // 4.3 km
+            duration: 540,
+            distance: 4320,
             geometry: {
               coordinates: [
                 [5.4697, 51.4416],

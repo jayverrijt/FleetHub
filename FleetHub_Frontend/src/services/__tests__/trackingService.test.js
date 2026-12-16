@@ -3,7 +3,7 @@ import { fetchTrackingInfo } from '../trackingService';
 import * as apiClient from '../apiClient';
 
 vi.mock('../apiClient', () => ({
-  apiFetch: vi.fn(),
+  apiFetch: vi.fn()
 }));
 
 describe('trackingService Unit Tests (US2)', () => {
@@ -11,23 +11,29 @@ describe('trackingService Unit Tests (US2)', () => {
     vi.clearAllMocks();
   });
 
-  it('roept /tracking/{orderNumber} aan met GET en foutmelding', async () => {
-    const mockResponse = { orderNumber: 'ORD-1001', status: 'PENDING' };
-    apiClient.apiFetch.mockResolvedValueOnce(mockResponse);
+  it('UT-TRK-01: haalt track & trace informatie op voor een geldig ordernummer', async () => {
+    const mockData = {
+      orderNumber: 'ORD-1001',
+      recipientName: 'Jan de Vries',
+      status: 'PENDING'
+    };
+    apiClient.apiFetch.mockResolvedValueOnce(mockData);
 
-    const result = await fetchTrackingInfo('ORD-1001');
+    const result = await fetchTrackingInfo('  ORD-1001  ');
 
+    expect(result).toEqual(mockData);
     expect(apiClient.apiFetch).toHaveBeenCalledWith(
-      '/tracking/ORD-1001',
-      { method: 'GET' },
-      'Bestelling ORD-1001 niet gevonden'
+        '/tracking/ORD-1001',
+        { method: 'GET' },
+        'Bestelling   ORD-1001   niet gevonden'
     );
-    expect(result).toEqual(mockResponse);
   });
 
-  it('geeft foutmeldingen van apiFetch door bij ongeldig of onbekend ordernummer', async () => {
-    apiClient.apiFetch.mockRejectedValueOnce(new Error('Order not found'));
+  it('UT-TRK-02: gooit een foutmelding bij een leeg of ongeldig ordernummer', async () => {
+    await expect(fetchTrackingInfo('')).rejects.toThrow('Vul een geldig ordernummer in.');
+    await expect(fetchTrackingInfo('   ')).rejects.toThrow('Vul een geldig ordernummer in.');
+    await expect(fetchTrackingInfo(null)).rejects.toThrow('Vul een geldig ordernummer in.');
 
-    await expect(fetchTrackingInfo('ORD-9999')).rejects.toThrow('Order not found');
+    expect(apiClient.apiFetch).not.toHaveBeenCalled();
   });
 });

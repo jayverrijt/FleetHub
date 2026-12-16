@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { apiFetch, apiGet, apiPost, apiPatch, apiDelete, handleApiResponse } from '../apiClient';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { API_BASE_URL, apiFetch, apiGet, apiPost, apiPatch, apiDelete, handleApiResponse } from '../apiClient';
 import * as authService from '../authService';
 
 vi.mock('../authService', () => ({
@@ -12,6 +12,10 @@ describe('apiClient Unit Tests (LO4 Quality Gate)', () => {
         global.fetch = vi.fn();
     });
 
+    afterEach(() => {
+        vi.unstubAllEnvs();
+    });
+
     it('UT-CLI-01: gooit sessiefout en logt uit bij HTTP 401 of 403', async () => {
         delete window.location;
         window.location = { reload: vi.fn() };
@@ -20,6 +24,7 @@ describe('apiClient Unit Tests (LO4 Quality Gate)', () => {
         await expect(handleApiResponse(mockResponse401)).rejects.toThrow('Sessie verlopen of geen toegang. Log opnieuw in.');
         expect(authService.logout).toHaveBeenCalled();
 
+        authService.logout.mockRejectedValueOnce(new Error('Logout failed'));
         const mockResponse403 = { status: 403, ok: false };
         await expect(handleApiResponse(mockResponse403)).rejects.toThrow('Sessie verlopen of geen toegang. Log opnieuw in.');
     });
@@ -54,7 +59,7 @@ describe('apiClient Unit Tests (LO4 Quality Gate)', () => {
         expect(result).toBeNull();
     });
 
-    it('UT-CLI-05: apiFetch handelt absolute URLs en relatieve endpoints af', async () => {
+    it('UT-CLI-05: apiFetch handelt relatieve endpoints, fallback (/api) en absolute URLs af', async () => {
         global.fetch.mockResolvedValue({
             status: 200,
             ok: true,
@@ -64,12 +69,22 @@ describe('apiClient Unit Tests (LO4 Quality Gate)', () => {
         const resRelative = await apiFetch('/test-endpoint');
         expect(resRelative).toEqual({ success: true });
         expect(global.fetch).toHaveBeenCalledWith(
-            expect.stringContaining('/test-endpoint'),
+            `${API_BASE_URL}/test-endpoint`,
             expect.objectContaining({ credentials: 'include' })
         );
 
-        const resAbsolute = await apiFetch('http://custom-url.local/api/test');
+        const resAbsolute = await apiFetch('https://custom-url.local/api/test');
         expect(resAbsolute).toEqual({ success: true });
+        expect(global.fetch).toHaveBeenCalledWith(
+            'https://custom-url.local/api/test',
+            expect.objectContaining({ credentials: 'include' })
+        );
+
+        // Test expliciet de fallback naar '/api' wanneer VITE_API_BASE_URL leeg is
+        vi.stubEnv('VITE_API_BASE_URL', '');
+        vi.resetModules();
+        const freshClient = await import('../apiClient');
+        expect(freshClient.API_BASE_URL).toBe('/api');
     });
 
     it('UT-CLI-06: apiGet, apiPost, apiPatch en apiDelete voeren juiste HTTP methods uit', async () => {
@@ -80,21 +95,21 @@ describe('apiClient Unit Tests (LO4 Quality Gate)', () => {
         });
 
         await apiGet('/items');
-        expect(global.fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method: 'GET' }));
+        expect(global.fetch).toHaveBeenCalledWith(`${API_BASE_URL}/items`, expect.objectContaining({ method: 'GET' }));
 
         await apiPost('/items', { name: 'Item 1' });
         expect(global.fetch).toHaveBeenCalledWith(
-            expect.any(String),
+            `${API_BASE_URL}/items`,
             expect.objectContaining({ method: 'POST', body: JSON.stringify({ name: 'Item 1' }) })
         );
 
         await apiPatch('/items/1', { name: 'Updated' });
         expect(global.fetch).toHaveBeenCalledWith(
-            expect.any(String),
+            `${API_BASE_URL}/items/1`,
             expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ name: 'Updated' }) })
         );
 
         await apiDelete('/items/1');
-        expect(global.fetch).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method: 'DELETE' }));
+        expect(global.fetch).toHaveBeenCalledWith(`${API_BASE_URL}/items/1`, expect.objectContaining({ method: 'DELETE' }));
     });
 });

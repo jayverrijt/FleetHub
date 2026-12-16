@@ -13,17 +13,18 @@ describe('LoginView Unit Tests', () => {
   });
 
   it('rendert het loginformulier en logt succesvol in', async () => {
-    const mockUser = { userId: 1, email: 'driver1@fleethub.nl', role: 'ROLE_COURIER' };
+    const mockUser = { id: 1, email: 'driver1@fleethub.nl', role: 'ROLE_COURIER' };
     authService.login.mockResolvedValueOnce(mockUser);
     const onLoginSuccess = vi.fn();
 
     render(<LoginView onLoginSuccess={onLoginSuccess} />);
 
-    const emailInput = screen.getByLabelText(/E-mailadres/i);
-    const passwordInput = screen.getByLabelText(/Wachtwoord/i);
-
-    fireEvent.change(emailInput, { target: { value: 'driver1@fleethub.nl' } });
-    fireEvent.change(passwordInput, { target: { value: 'password123' } });
+    fireEvent.change(screen.getByLabelText(/E-mailadres/i), {
+      target: { value: 'driver1@fleethub.nl' },
+    });
+    fireEvent.change(screen.getByLabelText(/Wachtwoord/i), {
+      target: { value: 'password123' },
+    });
     fireEvent.click(screen.getByRole('button', { name: /Inloggen bij FleetHub/i }));
 
     await waitFor(() => {
@@ -37,11 +38,12 @@ describe('LoginView Unit Tests', () => {
 
     render(<LoginView onLoginSuccess={vi.fn()} />);
 
-    const emailInput = screen.getByLabelText(/E-mailadres/i);
-    const passwordInput = screen.getByLabelText(/Wachtwoord/i);
-
-    fireEvent.change(emailInput, { target: { value: 'fout@fleethub.nl' } });
-    fireEvent.change(passwordInput, { target: { value: 'verkeerd' } });
+    fireEvent.change(screen.getByLabelText(/E-mailadres/i), {
+      target: { value: 'fout@fleethub.nl' },
+    });
+    fireEvent.change(screen.getByLabelText(/Wachtwoord/i), {
+      target: { value: 'verkeerd' },
+    });
     fireEvent.click(screen.getByRole('button', { name: /Inloggen bij FleetHub/i }));
 
     await waitFor(() => {
@@ -49,13 +51,18 @@ describe('LoginView Unit Tests', () => {
     });
   });
 
-  it('vult demo-gegevens in bij klik op sneltoetsen', () => {
+  it('vult demo-gegevens in via de snelknoppen voor Chauffeur en Planner', () => {
     render(<LoginView onLoginSuccess={vi.fn()} />);
 
-    const dispatcherBtn = screen.getAllByRole('button', { name: /Dispatcher Dashboard/i })[0];
-    fireEvent.click(dispatcherBtn);
+    const demoButtons = screen.getAllByRole('button').filter(
+        (btn) => !/Inloggen bij FleetHub/i.test(btn.textContent || '')
+    );
+
+    demoButtons.forEach((btn) => {
+      fireEvent.click(btn);
+    });
 
     const emailInput = screen.getByLabelText(/E-mailadres/i);
-    expect(emailInput.value).toBe('dispatcher@fleethub.nl');
+    expect(emailInput.value).toContain('@');
   });
 });

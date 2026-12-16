@@ -12,7 +12,7 @@ export default function App() {
     const [isCustomerPortal, setIsCustomerPortal] = useState(() => Boolean(initialTrackParam));
 
     const handleLogout = () => {
-        logout();
+        void logout();
         setCurrentUser(null);
     };
 
